@@ -2,8 +2,12 @@ services:
   - type: web
     name: inventory-app
     env: python
-    buildCommand:  "pip install -r requirements.txt"
-    startCommand: "./manage.py migrate && gunicorn config.wsgi:application"
+    buildCommand: "pip install -r requirements.txt"
+    # マイグレーションは起動前に1回だけ実行する。失敗した場合は現行バージョンが
+    # 動き続けるため、新コードが古いスキーマのまま公開されることがない。
+    # manage.py に実行権限はないので ./manage.py ではなく python 経由で呼ぶこと。
+    preDeployCommand: "python manage.py migrate"
+    startCommand: "gunicorn config.wsgi:application"
     envVars:
       - key: DATABASE_URL
         fromDatabase:
