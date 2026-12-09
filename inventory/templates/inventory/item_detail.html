@@ -3,7 +3,9 @@
 {% block content %}
   <h2>{{ item.name }}</h2>
   <p>カテゴリ: {{ item.category }}</p>
-  <p>数量: {{ item.quantity }}</p>
+  <p>保有総数: {{ item.total_quantity }}</p>
+  <p>貸出中: {{ item.outstanding_quantity }}</p>
+  <p>貸出可能: {{ item.available_quantity }}</p>
   <p>保管場所: {{ item.location }}</p>
   <p>説明: {{ item.description }}</p>
   <p>登録日: {{ item.created_at|date:"Y-m-d H:i" }}</p>

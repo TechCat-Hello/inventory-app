@@ -5,7 +5,10 @@ from django.db import transaction
 from django.test import TestCase, TransactionTestCase, Client
 from django.contrib.auth.models import User
 from django.urls import reverse
-from .models import InventoryItem, Rental
+from django.utils import timezone
+from django.utils.timezone import localtime
+from .models import InventoryItem, Rental, ReturnLog
+from .selectors import available_quantity, outstanding_quantity
 from datetime import date, timedelta
 
 
@@ -18,80 +21,118 @@ class RentalTestCase(TestCase):
         self.user = User.objects.create_user(username='testuser', password='testpass123')
         self.admin_user = User.objects.create_user(username='admin', password='adminpass123', is_staff=True)
         
-        # テスト用の備品を作成
+        # テスト用の備品を作成（保有総数10個）
         self.item = InventoryItem.objects.create(
             name='テスト備品',
             category='電子機器',
-            quantity=10,
+            total_quantity=10,
             is_available=True,
             added_by=self.user
         )
-        
+
         self.client = Client()
-    
+
     def test_rental_decreases_stock(self):
-        """テスト1: 貸出機能：在庫が正しく減る"""
+        """テスト1: 貸出機能：貸出可能数が正しく減る"""
         self.client.login(username='testuser', password='testpass123')
-        
-        # 貸出前の在庫数を確認
-        initial_quantity = self.item.quantity
-        
+
+        initial_available = available_quantity(self.item)
+
         # 3個貸し出す
         response = self.client.post(reverse('rental_create', args=[self.item.id]), {
             'quantity': 3,
             'expected_return_date': (date.today() + timedelta(days=7)).strftime('%Y-%m-%d')
         })
-        
-        # 在庫が減ったか確認
+
+        # 空き数が減ったか確認（保有総数は変わらない）
+        self.assertEqual(available_quantity(self.item), initial_available - 3)
         self.item.refresh_from_db()
-        self.assertEqual(self.item.quantity, initial_quantity - 3)
-    
+        self.assertEqual(self.item.total_quantity, 10)
+
     def test_rental_prevents_overselling(self):
         """テスト2: 貸出機能：在庫不足のチェック"""
         self.client.login(username='testuser', password='testpass123')
-        
+
         # 在庫以上の数量を借りようとする
         response = self.client.post(reverse('rental_create', args=[self.item.id]), {
             'quantity': 100,  # 在庫は10個なので100個は借りられない
             'expected_return_date': (date.today() + timedelta(days=7)).strftime('%Y-%m-%d')
         }, follow=True)
-        
+
         # リダイレクトされることを確認
         self.assertEqual(response.status_code, 200)
-        
-        # 在庫が減っていないことを確認
-        self.item.refresh_from_db()
-        self.assertEqual(self.item.quantity, 10)
-    
+
+        # 貸出が作られておらず、空き数も減っていないことを確認
+        self.assertFalse(Rental.objects.exists())
+        self.assertEqual(available_quantity(self.item), 10)
+
     def test_return_increases_stock(self):
-        """テスト3: 返却機能：在庫が正しく増え、ステータスが更新される"""
+        """テスト3: 返却機能：貸出可能数が戻り、ステータスが更新される"""
         self.client.login(username='testuser', password='testpass123')
-        
-        # 先に貸出を実行（1個だけ借りる）
+
+        # 1個だけ借りる（全て返却するとstatusがreturnedになる）
         rental = Rental.objects.create(
             item=self.item,
             user=self.user,
-            quantity=1,  # 1個だけ借りる（全て返却するとstatusがreturnedになる）
+            quantity=1,
             status='borrowed',
-            rental_date=date.today(),
             expected_return_date=date.today() + timedelta(days=7)
         )
-        self.item.quantity -= 1
-        self.item.save()
-        
-        initial_quantity = self.item.quantity
-        
+        self.assertEqual(available_quantity(self.item), 9)
+
         # 返却を実行
-        response = self.client.post(reverse('return_item', args=[rental.id]))
-        
-        # ステータスが更新されたか確認（1個全て返却したのでreturnedになる）
+        self.client.post(reverse('return_item', args=[rental.id]))
+
         rental.refresh_from_db()
         self.assertEqual(rental.status, 'returned')
-        self.assertEqual(rental.quantity, 0)
-        
-        # 在庫が増えたか確認
-        self.item.refresh_from_db()
-        self.assertEqual(self.item.quantity, initial_quantity + 1)
+        self.assertIsNotNone(rental.return_date)
+        # 借りた数は履歴なので返却しても変わらない
+        self.assertEqual(rental.quantity, 1)
+        self.assertEqual(outstanding_quantity(rental), 0)
+
+        # 返却イベントが1件記録され、空き数が戻っていること
+        self.assertEqual(ReturnLog.objects.filter(rental=rental).count(), 1)
+        self.assertEqual(available_quantity(self.item), 10)
+
+    def test_partial_return_keeps_rental_open(self):
+        """テスト6: 部分返却：未返却数だけが減り、貸出は開いたままになる"""
+        self.client.login(username='testuser', password='testpass123')
+
+        rental = Rental.objects.create(
+            item=self.item,
+            user=self.user,
+            quantity=3,
+            status='borrowed',
+            expected_return_date=date.today() + timedelta(days=7)
+        )
+
+        self.client.post(reverse('return_item', args=[rental.id]))
+
+        rental.refresh_from_db()
+        self.assertEqual(rental.status, 'borrowed')
+        self.assertIsNone(rental.return_date)
+        self.assertEqual(rental.quantity, 3)        # 借りた数は不変
+        self.assertEqual(outstanding_quantity(rental), 2)
+        # 保有10 − 未返却2 = 8
+        self.assertEqual(available_quantity(self.item), 8)
+
+    def test_return_cannot_exceed_borrowed_quantity(self):
+        """テスト7: 返却しきった貸出をさらに返却しても在庫が増えない"""
+        self.client.login(username='testuser', password='testpass123')
+
+        rental = Rental.objects.create(
+            item=self.item,
+            user=self.user,
+            quantity=1,
+            status='borrowed',
+            expected_return_date=date.today() + timedelta(days=7)
+        )
+
+        self.client.post(reverse('return_item', args=[rental.id]))
+        self.client.post(reverse('return_item', args=[rental.id]))  # 2回目は無効
+
+        self.assertEqual(ReturnLog.objects.filter(rental=rental).count(), 1)
+        self.assertEqual(available_quantity(self.item), 10)
 
 
 class PermissionTestCase(TestCase):
@@ -142,12 +183,15 @@ class InventoryItemLockingTestCase(TransactionTestCase):
     を明示的に同期させることで、タイミング依存のない確実な検証を行う。
 
     先行トランザクションが select_for_update() でロックを保持した
-    まま quantity=0 に更新してコミットするまで、後続トランザクションの
+    まま total_quantity=0 に更新してコミットするまで、後続トランザクションの
     select_for_update() はブロックされ、コミット後の最新値(0)を
     読み取れることを確認する。ここで select_for_update() を外すと、
     後続の読み取りはロックされずコミット前の古い値(1)を読んでしまい、
     rental_create の在庫チェックが古い在庫数に基づいて行われる
     (＝同時貸出でオーバーセルが起こる)ことになる。
+
+    注意: sqlite は SELECT ... FOR UPDATE をサポートしないため、
+    このテストは PostgreSQL でのみ意味を持つ。
     """
 
     def setUp(self):
@@ -155,7 +199,7 @@ class InventoryItemLockingTestCase(TransactionTestCase):
         self.item = InventoryItem.objects.create(
             name='ロックテスト用備品',
             category='テスト',
-            quantity=1,
+            total_quantity=1,
             is_available=True,
             added_by=self.user,
         )
@@ -170,7 +214,7 @@ class InventoryItemLockingTestCase(TransactionTestCase):
                 item = InventoryItem.objects.select_for_update().get(pk=self.item.pk)
                 holder_has_lock.set()
                 release_holder.wait(timeout=5)
-                item.quantity = 0
+                item.total_quantity = 0
                 item.save()
             # ここでコミットされ、行ロックが解放される
 
@@ -178,7 +222,7 @@ class InventoryItemLockingTestCase(TransactionTestCase):
             holder_has_lock.wait(timeout=5)
             with transaction.atomic():
                 item = InventoryItem.objects.select_for_update().get(pk=self.item.pk)
-                second_read['quantity'] = item.quantity
+                second_read['quantity'] = item.total_quantity
 
         t1 = threading.Thread(target=holder)
         t2 = threading.Thread(target=waiter)
@@ -197,6 +241,66 @@ class InventoryItemLockingTestCase(TransactionTestCase):
         # select_for_update が効いていれば、t2 は holder のコミット後の
         # 最新値(0)しか読めない(古い値の1を読めてしまってはいけない)
         self.assertEqual(second_read.get('quantity'), 0)
+
+
+class MonthlyTotalsImmutabilityTestCase(TestCase):
+    """返却しても過去月の貸出実績が書き換わらないことのテスト。
+
+    以前は返却のたびに Rental.quantity を削っていたため、グラフが
+    「その月に借りた数」ではなく「今まだ借りている数」を全ての月に
+    遡って表示していた。2か月前に3個借りた実績が、返却した瞬間に
+    0になってしまう状態だった。コードを読んでも気づきにくく、
+    集計方法を変えると簡単に再発するため固定する。
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='renter', password='pass12345')
+        self.admin = User.objects.create_user(
+            username='chief', password='pass12345', is_staff=True
+        )
+        self.item = InventoryItem.objects.create(
+            name='プロジェクター',
+            category='AV機器',
+            total_quantity=10,
+            is_available=True,
+            added_by=self.user,
+        )
+        self.rental = Rental.objects.create(
+            item=self.item,
+            user=self.user,
+            quantity=3,
+            status='borrowed',
+            rental_date=timezone.now() - timedelta(days=62),
+            expected_return_date=date.today() + timedelta(days=30),
+        )
+
+    def _chart(self, url_name, user):
+        """{ '2026-10': 3, ... } の形でグラフの月別合計を取り出す。"""
+        self.client.force_login(user)
+        response = self.client.get(reverse(url_name))
+        self.assertEqual(response.status_code, 200)
+        return dict(zip(response.context['labels'], response.context['data']))
+
+    def test_past_month_total_survives_full_return(self):
+        before_user = self._chart('user_dashboard', self.user)
+        before_admin = self._chart('admin_dashboard', self.admin)
+
+        rental_month = localtime(self.rental.rental_date).strftime('%Y-%m')
+        self.assertEqual(before_user[rental_month], 3)
+        self.assertEqual(before_admin[rental_month], 3)
+
+        # 3個すべて返却する
+        self.client.force_login(self.user)
+        for _ in range(3):
+            self.client.post(reverse('return_item', args=[self.rental.id]))
+
+        self.rental.refresh_from_db()
+        self.assertEqual(self.rental.status, 'returned')
+        self.assertEqual(outstanding_quantity(self.rental), 0)
+
+        # 貸出実績は返却の影響を受けない
+        self.assertEqual(self._chart('user_dashboard', self.user), before_user)
+        self.assertEqual(self._chart('admin_dashboard', self.admin), before_admin)
 
 
 class ChartDataEscapingTestCase(TestCase):
@@ -218,7 +322,7 @@ class ChartDataEscapingTestCase(TestCase):
         self.item = InventoryItem.objects.create(
             name=self.PAYLOAD,
             category='電子機器',
-            quantity=10,
+            total_quantity=10,
             is_available=True,
             added_by=self.user,
         )

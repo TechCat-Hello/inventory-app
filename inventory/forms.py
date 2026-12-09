@@ -1,11 +1,12 @@
 from django import forms
 from .models import InventoryItem, Rental
+from .selectors import available_quantity
 from django.utils import timezone
 
 class InventoryItemForm(forms.ModelForm):
     class Meta:
         model = InventoryItem
-        fields = ['name', 'category', 'quantity', 'location', 'description', 'is_available'] 
+        fields = ['name', 'category', 'total_quantity', 'location', 'description', 'is_available']
 
 class ItemSearchForm(forms.Form):
     query = forms.CharField(required=False, label='検索', widget=forms.TextInput(attrs={'placeholder': 'キーワードを入力'}))
@@ -36,9 +37,11 @@ class RentalForm(forms.ModelForm):
         quantity = cleaned_data.get('quantity')
 
         if item and quantity:
-            if quantity > item.quantity:
+            # 空き数は保存値ではなく導出値
+            available = available_quantity(item)
+            if quantity > available:
                 raise forms.ValidationError(
-                    f"在庫数({item.quantity})を超える貸し出しはできません。"
+                    f"在庫数({available})を超える貸し出しはできません。"
                 )
 
         return cleaned_data

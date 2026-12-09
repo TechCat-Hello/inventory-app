@@ -19,7 +19,7 @@ admin_site = CustomAdminSite(name='custom_admin')
 
 @admin.register(InventoryItem, site=admin_site)
 class InventoryItemAdmin(admin.ModelAdmin):
-    list_display = ('name', 'category', 'quantity', 'is_available', 'updated_at')
+    list_display = ('name', 'category', 'total_quantity', 'is_available', 'updated_at')
     search_fields = ('name', 'category')
     list_filter = ('category', 'is_available')
     readonly_fields = ('added_by',)  # 表示のみ（編集不可）

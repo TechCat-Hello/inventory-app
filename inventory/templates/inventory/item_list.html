@@ -22,7 +22,7 @@
         <thead class="table-light">
           <tr>
             <th scope="col">備品名</th>
-            <th scope="col" class="text-center">数量</th>
+            <th scope="col" class="text-center">貸出可能</th>
             <th scope="col" class="text-center">操作</th>
           </tr>
         </thead>
@@ -32,7 +32,7 @@
               <td>
                 <a href="{% url 'item_detail' item.pk %}" class="text-decoration-none">{{ item.name }}</a>
               </td>
-              <td class="text-center">{{ item.quantity }} 個</td>
+              <td class="text-center">{{ item.available_quantity }} 個 <span class="text-muted">/ 保有 {{ item.total_quantity }}</span></td>
               <td class="text-center">
                 {% if item.user == request.user %}
                   <a href="{% url 'item_delete' item.pk %}" class="btn btn-outline-danger btn-sm me-2">削除</a>

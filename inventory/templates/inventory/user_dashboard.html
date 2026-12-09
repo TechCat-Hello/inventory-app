@@ -23,7 +23,7 @@
           <thead class="table-light">
             <tr>
               <th>備品名</th>
-              <th>個数</th>
+              <th>未返却 / 貸出数</th>
               <th>貸出日</th>
               <th>予定返却日</th>
               <th>返却日</th>
@@ -35,13 +35,13 @@
             {% for rental in rentals %}
               <tr>
                 <td>{{ rental.item.name }}</td>
-                <td>{{ rental.quantity }}</td>
+                <td>{{ rental.outstanding_quantity }} / {{ rental.quantity }}</td>
                 <td>{{ rental.rental_date|date:"Y/m/d" }}</td>
                 <td>{{ rental.expected_return_date|default:"―"|date:"Y/m/d" }}</td>
                 <td>{{ rental.return_date|default:"―"|date:"Y/m/d" }}</td>
                 <td>{{ rental.get_status_display }}</td>
                 <td>
-                  {% if rental.status == 'borrowed' and rental.quantity > 0 %}
+                  {% if rental.outstanding_quantity > 0 %}
                     <form method="post" action="{% url 'return_item' rental.id %}" class="d-inline">
                       {% csrf_token %}
                       <button type="submit" class="btn btn-sm btn-outline-primary nowrap-btn">1個返却</button>
@@ -69,7 +69,7 @@
       <ul class="list-group">
         {% for item in items %}
           <li class="list-group-item d-flex justify-content-between align-items-center">
-            <span>{{ item.name }}（{{ item.quantity }}個）</span>
+            <span>{{ item.name }}（貸出可能 {{ item.available_quantity }} / 保有 {{ item.total_quantity }}）</span>
             <span>
               <a href="{% url 'edit_item' item.pk %}" class="btn btn-sm btn-outline-secondary me-2">編集</a>
               <a href="{% url 'item_delete' item.pk %}" class="btn btn-sm btn-outline-danger">削除</a>
@@ -99,17 +99,17 @@
   <!-- グラフ -->
   <div>
     <div style="margin-top: 2rem; padding: 1rem; border: 1px solid #ccc; border-radius: 8px;">
-      <h2 style="font-size: 1.2rem; font-weight: bold; margin-bottom: 1rem; text-align: center;">現在貸出中の備品数（リアルタイム、月別）</h2>
+      <h2 style="font-size: 1.2rem; font-weight: bold; margin-bottom: 1rem; text-align: center;">月別 貸出実績（合計）</h2>
       <canvas id="monthlyRentalChart" height="300"></canvas>
       <p style="font-size: 0.9rem; color: gray;">
-        ※該当月に貸出台数が0の場合は非表示になります。
+        ※その月に借りた数を集計しています。返却しても過去の実績は変わりません。
       </p>
     </div>
     <div style="margin-top: 2rem; padding: 1rem; border: 1px solid #ccc; border-radius: 8px;">
-      <h2 style="font-size: 1.2rem; font-weight: bold; margin-bottom: 1rem; text-align: center;">品目別 現在貸出中の備品数（リアルタイム、月別）</h2>
+      <h2 style="font-size: 1.2rem; font-weight: bold; margin-bottom: 1rem; text-align: center;">月別 貸出実績（品目別）</h2>
       <canvas id="rentalChart" height="300"></canvas>
       <p style="font-size: 0.9rem; color: gray;">
-        ※貸出台数が0の品目はグラフに表示されません。
+        ※その月に借りた数を品目別に集計しています。
       </p>
     </div>
   </div>

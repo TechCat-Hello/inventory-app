@@ -10,7 +10,11 @@ def default_rental_date():
 class InventoryItem(models.Model):
     name = models.CharField(max_length=100)
     category = models.CharField(max_length=50)
-    quantity = models.PositiveIntegerField()
+    total_quantity = models.PositiveIntegerField(
+        verbose_name='保有総数',
+        help_text='保有している総数。貸出・返却では変化しない。'
+                  '空き数は「保有総数 − 貸出中数」として導出する。',
+    )
     location = models.CharField(max_length=100, blank=True)
     description = models.TextField(blank=True)
     is_available = models.BooleanField(default=True)
@@ -19,8 +23,8 @@ class InventoryItem(models.Model):
     added_by = models.ForeignKey(User, on_delete=models.CASCADE) 
 
     def __str__(self):
-        return f"{self.name} ({self.quantity})"
-    
+        return f"{self.name} (保有{self.total_quantity})"
+
 class Rental(models.Model):
     STATUS_CHOICES = [
         ('borrowed', '貸出中'),
@@ -28,8 +32,12 @@ class Rental(models.Model):
     ]
 
     item = models.ForeignKey('InventoryItem', on_delete=models.CASCADE)
-    quantity = models.PositiveIntegerField()
-    user = models.ForeignKey(User, on_delete=models.CASCADE)  
+    quantity = models.PositiveIntegerField(
+        verbose_name='貸出数',
+        help_text='貸し出した数。返却しても減らさない（履歴として不変）。'
+                  '未返却数は「貸出数 − ReturnLog の合計」として導出する。',
+    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
     expected_return_date = models.DateField(null=False, blank=False)
     rental_date = models.DateTimeField(default=timezone.now)
     return_date = models.DateField(null=True, blank=True) 
