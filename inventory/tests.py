@@ -275,11 +275,14 @@ class MonthlyTotalsImmutabilityTestCase(TestCase):
         )
 
     def _chart(self, url_name, user):
-        """{ '2026-10': 3, ... } の形でグラフの月別合計を取り出す。"""
+        """{ '2026-10': 3, ... } の形で、積み上げ棒の月別合計を取り出す。"""
         self.client.force_login(user)
         response = self.client.get(reverse(url_name))
         self.assertEqual(response.status_code, 200)
-        return dict(zip(response.context['labels'], response.context['data']))
+        labels = response.context['labels']
+        datasets = response.context['datasets']
+        totals = [sum(ds['data'][i] for ds in datasets) for i in range(len(labels))]
+        return dict(zip(labels, totals))
 
     def test_past_month_total_survives_full_return(self):
         before_user = self._chart('user_dashboard', self.user)
@@ -301,6 +304,75 @@ class MonthlyTotalsImmutabilityTestCase(TestCase):
         # 貸出実績は返却の影響を受けない
         self.assertEqual(self._chart('user_dashboard', self.user), before_user)
         self.assertEqual(self._chart('admin_dashboard', self.admin), before_admin)
+
+
+class UtilizationChartTestCase(TestCase):
+    """月末時点の稼働率が、その月末までに起きたイベントだけで決まることのテスト。
+
+    稼働率は貸出・返却イベントを時系列に積算して各月末の貸出中数を出している。
+    境界（月末ちょうど、翌月の返却）を取り違えても画面上は自然な値に見えて
+    しまうため、代表的なケースを固定しておく。
+    """
+
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            username='boss', password='pass12345', is_staff=True
+        )
+        self.user = User.objects.create_user(username='member', password='pass12345')
+        self.item = InventoryItem.objects.create(
+            name='プロジェクター',
+            category='AV機器',
+            total_quantity=4,
+            is_available=True,
+            added_by=self.user,
+        )
+
+    def _utilization(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('admin_dashboard'))
+        self.assertEqual(response.status_code, 200)
+        labels = response.context['labels']
+        datasets = response.context['utilization_datasets']
+        series = {ds['label']: dict(zip(labels, ds['data'])) for ds in datasets}
+        return series[self.item.name]
+
+    def test_utilization_reflects_events_up_to_each_month_end(self):
+        # 2か月前に2個貸出 → その月末の稼働率は 2/4 = 50%
+        two_months_ago = timezone.now() - timedelta(days=62)
+        rental = Rental.objects.create(
+            item=self.item,
+            user=self.user,
+            quantity=2,
+            status='borrowed',
+            rental_date=two_months_ago,
+            expected_return_date=date.today() + timedelta(days=30),
+        )
+
+        rental_month = localtime(rental.rental_date).strftime('%Y-%m')
+        series = self._utilization()
+
+        # 貸出月以降はずっと50%のまま（返していないので下がらない）
+        self.assertEqual(series[rental_month], 50.0)
+        self.assertEqual(list(series.values())[-1], 50.0)
+
+        # 今月1個返すと、今月末だけ25%に下がり、過去の月は50%のまま
+        self.client.force_login(self.user)
+        self.client.post(reverse('return_item', args=[rental.id]))
+
+        series = self._utilization()
+        self.assertEqual(series[rental_month], 50.0, '過去の月の稼働率が書き換わっている')
+        self.assertEqual(list(series.values())[-1], 25.0)
+
+    def test_item_with_no_rentals_is_zero(self):
+        self.assertEqual(
+            Rental.objects.count(), 0,
+            '貸出が1件もない場合でも例外にならず、グラフが描けること',
+        )
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('admin_dashboard'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['labels'], [])
+        self.assertEqual(response.context['utilization_datasets'], [])
 
 
 class ChartDataEscapingTestCase(TestCase):

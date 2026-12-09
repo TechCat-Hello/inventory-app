@@ -22,7 +22,8 @@ from openpyxl.utils import get_column_letter
 from django.template.loader import render_to_string
 from weasyprint import HTML, CSS
 from django.contrib.admin.views.decorators import staff_member_required
-from django.utils.timezone import localtime
+from django.utils.timezone import localtime, make_aware
+import calendar
 from collections import defaultdict
 from django.views import View
 from datetime import datetime, timedelta
@@ -45,19 +46,34 @@ def is_general_user(user: User) -> bool:
 def is_admin(user: User) -> bool:
     return user.is_superuser or user.is_staff
 
-# グラフの系列色。系列が増えても色を生成せず、上限を超えた分は「その他」に畳む。
+# グラフの系列色。色覚多様性でも隣り合う系列を見分けられることを検証済みの
+# 並び順なので、順番を入れ替えたり色を足したりしないこと。系列が上限を超えた
+# 場合は色を増やさず「その他」に畳む。
 CHART_COLORS = [
-    'rgba(255, 99, 132, 0.7)',
-    'rgba(54, 162, 235, 0.7)',
-    'rgba(255, 206, 86, 0.7)',
-    'rgba(75, 192, 192, 0.7)',
-    'rgba(153, 102, 255, 0.7)',
-    'rgba(255, 159, 64, 0.7)',
-    'rgba(199, 199, 199, 0.7)',
-    'rgba(83, 102, 255, 0.7)',
+    '#257de0',  # blue
+    '#f47230',  # orange
+    '#00b894',  # aqua
+    '#f2a600',  # yellow
+    '#ee7fac',  # magenta
+    '#008a17',  # green
+    '#6a4ce2',  # violet
+    '#ec4647',  # red
 ]
-OTHER_COLOR = 'rgba(140, 140, 140, 0.7)'
+OTHER_COLOR = '#8c8c8c'
 MAX_CHART_SERIES = len(CHART_COLORS)
+# 折れ線は棒より系列を追いにくいので上限を低くする
+MAX_LINE_SERIES = 6
+
+
+def _current_month() -> str:
+    return localtime(timezone.now()).strftime('%Y-%m')
+
+
+def _month_end(month_key: str):
+    """'2026-10' を、その月の最終瞬間（ローカルタイム）に変換する。"""
+    year, month = (int(part) for part in month_key.split('-'))
+    last_day = calendar.monthrange(year, month)[1]
+    return make_aware(datetime(year, month, last_day, 23, 59, 59, 999999))
 
 
 def _month_key(dt) -> str:
@@ -87,13 +103,28 @@ def _month_range(month_keys) -> list:
     return labels
 
 
-def _dataset(label: str, data: list, color: str) -> Dict[str, Any]:
+def _bar_dataset(label: str, data: list, color: str) -> Dict[str, Any]:
+    # 積み上げの各ブロックの間に、背景色の2pxの隙間を入れて境界を読めるようにする
     return {
         'label': label,
         'data': data,
         'backgroundColor': color,
-        'borderColor': color.replace('0.7', '1'),
-        'borderWidth': 1,
+        'borderColor': '#ffffff',
+        'borderWidth': 2,
+    }
+
+
+def _line_dataset(label: str, data: list, color: str) -> Dict[str, Any]:
+    return {
+        'label': label,
+        'data': data,
+        'borderColor': color,
+        'backgroundColor': color,
+        'borderWidth': 2,
+        'pointRadius': 4,
+        'pointHoverRadius': 7,
+        'tension': 0.2,
+        'fill': False,
     }
 
 
@@ -114,52 +145,134 @@ def monthly_rental_flow(rentals):
         per_month[month][rental.item.name] += rental.quantity
         item_totals[rental.item.name] += rental.quantity
 
-    labels = _month_range(per_month.keys())
+    # 貸出の有無にかかわらず、今月までを軸に出す
+    labels = _month_range(set(per_month) | {_current_month()}) if per_month else []
 
     # 貸出実績の多い順に色を割り当て、上限を超えた品目は「その他」にまとめる
     ranked = sorted(item_totals, key=lambda name: (-item_totals[name], name))
     shown, folded = ranked[:MAX_CHART_SERIES], ranked[MAX_CHART_SERIES:]
 
     datasets = [
-        _dataset(name, [per_month[m].get(name, 0) for m in labels], CHART_COLORS[idx])
+        _bar_dataset(name, [per_month[m].get(name, 0) for m in labels], CHART_COLORS[idx])
         for idx, name in enumerate(shown)
     ]
     if folded:
-        datasets.append(_dataset(
-            'その他',
+        datasets.append(_bar_dataset(
+            f'その他（{len(folded)}品目）',
             [sum(per_month[m].get(name, 0) for name in folded) for m in labels],
             OTHER_COLOR,
         ))
 
-    totals = [sum(per_month[m].values()) for m in labels]
-    return labels, datasets, totals
+    return labels, datasets
+
+
+def monthly_utilization(labels):
+    """各月末時点の稼働率（貸出中数 ÷ 保有総数、%）を品目別に算出する。
+
+    貸出と返却をイベントの時系列として並べ、月末までに起きた分を積算して
+    その時点の貸出中数を求める。過去の月を再計算しても同じ値になる。
+
+    分母は「現在の」保有総数。備品そのものの増減履歴は保持していないため、
+    過去の月についても現在の保有数で割っている点は画面側に注記する。
+    """
+    if not labels:
+        return []
+
+    totals = dict(
+        InventoryItem.objects.filter(total_quantity__gt=0)
+        .values_list('id', 'total_quantity')
+    )
+    if not totals:
+        return []
+    names = dict(InventoryItem.objects.values_list('id', 'name'))
+
+    events: Dict[int, list] = defaultdict(list)  # item_id -> [(日時, 増減)]
+    for item_id, rental_date, quantity in Rental.objects.values_list(
+        'item_id', 'rental_date', 'quantity'
+    ):
+        if rental_date:
+            events[item_id].append((rental_date, quantity))
+    for item_id, returned_at, quantity in ReturnLog.objects.values_list(
+        'rental__item_id', 'returned_at', 'returned_quantity'
+    ):
+        if returned_at:
+            events[item_id].append((returned_at, -quantity))
+
+    month_ends = [_month_end(label) for label in labels]
+
+    outstanding: Dict[int, list] = {}
+    for item_id in totals:
+        timeline = sorted(events.get(item_id, []))
+        cursor, running, series = 0, 0, []
+        for end in month_ends:
+            while cursor < len(timeline) and timeline[cursor][0] <= end:
+                running += timeline[cursor][1]
+                cursor += 1
+            series.append(running)
+        outstanding[item_id] = series
+
+    # 稼働率のピークが高い順に表示する。上限を超えた品目は、比率を平均するのでは
+    # なく分子と分母をそれぞれ合算して「その他」の稼働率を出す。
+    ranked = sorted(
+        totals,
+        key=lambda i: (-max(outstanding[i]) / totals[i], names.get(i, '')),
+    )
+    shown, folded = ranked[:MAX_LINE_SERIES], ranked[MAX_LINE_SERIES:]
+
+    datasets = [
+        _line_dataset(
+            names.get(item_id, ''),
+            [round(value / totals[item_id] * 100, 1) for value in outstanding[item_id]],
+            CHART_COLORS[idx],
+        )
+        for idx, item_id in enumerate(shown)
+    ]
+    if folded:
+        denominator = sum(totals[i] for i in folded)
+        datasets.append(_line_dataset(
+            f'その他（{len(folded)}品目）',
+            [
+                round(sum(outstanding[i][n] for i in folded) / denominator * 100, 1)
+                for n in range(len(labels))
+            ],
+            OTHER_COLOR,
+        ))
+
+    return datasets
 
 
 @login_required
 @user_passes_test(is_admin)
 def admin_dashboard_view(request: HttpRequest) -> HttpResponse:
     rentals = Rental.objects.select_related('item').all()
-    labels, datasets, totals = monthly_rental_flow(rentals)
+    labels, datasets = monthly_rental_flow(rentals)
 
     return render(request, 'inventory/admin_dashboard.html', {
         'labels': labels,
         'datasets': datasets,
-        'data': totals,
+        'utilization_datasets': monthly_utilization(labels),
     })
 
 @login_required
 def user_dashboard_view(request: HttpRequest) -> HttpResponse:
     items = with_item_availability(InventoryItem.objects.filter(added_by=request.user))
-    rentals = with_rental_outstanding(
+    rentals = list(with_rental_outstanding(
         Rental.objects.filter(user=request.user).select_related('item')
-    ).order_by('-rental_date')
+    ).order_by('-rental_date'))
 
-    labels, datasets, totals = monthly_rental_flow(rentals)
+    # 返却期限までの残日数。グラフより先に見たい情報なので一覧に出す。
+    today = timezone.localdate()
+    for rental in rentals:
+        if rental.outstanding_quantity > 0 and rental.expected_return_date:
+            rental.days_until_due = (rental.expected_return_date - today).days
+        else:
+            rental.days_until_due = None
+
+    labels, datasets = monthly_rental_flow(rentals)
 
     return render(request, 'inventory/user_dashboard.html', {
         'labels': labels,
         'datasets': datasets,
-        'data': totals,
         'rentals': rentals,
         'items': items,
     })

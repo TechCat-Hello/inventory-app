@@ -26,6 +26,7 @@
               <th>未返却 / 貸出数</th>
               <th>貸出日</th>
               <th>予定返却日</th>
+              <th>残り</th>
               <th>返却日</th>
               <th>ステータス</th>
               <th>操作</th>
@@ -38,6 +39,21 @@
                 <td>{{ rental.outstanding_quantity }} / {{ rental.quantity }}</td>
                 <td>{{ rental.rental_date|date:"Y/m/d" }}</td>
                 <td>{{ rental.expected_return_date|default:"―"|date:"Y/m/d" }}</td>
+                <td class="nowrap-btn">
+                  {% if rental.days_until_due is None %}
+                    <span class="text-muted">―</span>
+                  {% elif rental.days_until_due < 0 %}
+                    <span class="badge" style="background-color: #dc3c3d;">
+                      ⚠ 延滞 {{ rental.days_until_due|cut:"-" }}日
+                    </span>
+                  {% elif rental.days_until_due <= 3 %}
+                    <span class="badge" style="background-color: #fbb315; color: #0b0b0b;">
+                      ● 期限間近 あと{{ rental.days_until_due }}日
+                    </span>
+                  {% else %}
+                    <span class="text-muted">あと{{ rental.days_until_due }}日</span>
+                  {% endif %}
+                </td>
                 <td>{{ rental.return_date|default:"―"|date:"Y/m/d" }}</td>
                 <td>{{ rental.get_status_display }}</td>
                 <td>
@@ -52,7 +68,7 @@
                 </td>
               </tr>
             {% empty %}
-              <tr><td colspan="7" class="text-center">貸出中の備品はありません。</td></tr>
+              <tr><td colspan="8" class="text-center">貸出中の備品はありません。</td></tr>
             {% endfor %}
           </tbody>
         </table>
@@ -96,101 +112,63 @@
     </div>
   </div>
 
-  <!-- グラフ -->
-  <div>
-    <div style="margin-top: 2rem; padding: 1rem; border: 1px solid #ccc; border-radius: 8px;">
-      <h2 style="font-size: 1.2rem; font-weight: bold; margin-bottom: 1rem; text-align: center;">月別 貸出実績（合計）</h2>
-      <canvas id="monthlyRentalChart" height="300"></canvas>
-      <p style="font-size: 0.9rem; color: gray;">
-        ※その月に借りた数を集計しています。返却しても過去の実績は変わりません。
-      </p>
+  <!-- 月別の貸出実績 -->
+  <div class="card mb-5 shadow-sm">
+    <div class="card-header bg-light">
+      <h2 class="h5 mb-0">月別 貸出実績（品目別）</h2>
     </div>
-    <div style="margin-top: 2rem; padding: 1rem; border: 1px solid #ccc; border-radius: 8px;">
-      <h2 style="font-size: 1.2rem; font-weight: bold; margin-bottom: 1rem; text-align: center;">月別 貸出実績（品目別）</h2>
-      <canvas id="rentalChart" height="300"></canvas>
-      <p style="font-size: 0.9rem; color: gray;">
-        ※その月に借りた数を品目別に集計しています。
+    <div class="card-body">
+      <p style="font-size: 0.9rem; color: #666666;">
+        自分がその月に何をどれだけ借りたかの記録です。
+      </p>
+      <canvas id="rentalFlowChart" height="280"></canvas>
+      <p style="font-size: 0.85rem; color: #666666; margin-top: 0.75rem; margin-bottom: 0;">
+        ※借りた月に計上します。返却しても過去の月の実績は変わりません。
       </p>
     </div>
   </div>
-
-  {{ labels|json_script:"chart-labels" }}
-  {{ data|json_script:"chart-totals" }}
-  {{ datasets|json_script:"chart-datasets" }}
-
-  <!-- Chart.js -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script>
-    const chartLabels = JSON.parse(document.getElementById('chart-labels').textContent);
-    const chartTotals = JSON.parse(document.getElementById('chart-totals').textContent);
-    const chartDatasets = JSON.parse(document.getElementById('chart-datasets').textContent);
-
-    const ctxMonthly = document.getElementById('monthlyRentalChart').getContext('2d');
-    new Chart(ctxMonthly, {
-      type: 'bar',
-      data: {
-        labels: chartLabels,
-        datasets: [{
-          label: '貸出台数合計',
-          data: chartTotals,
-          backgroundColor: 'rgba(75, 192, 192, 0.7)',
-          borderColor: 'rgba(75, 192, 192, 1)',
-          borderWidth: 1
-        }]
-      },
-      options: {
-        responsive: true,
-        scales: {
-          y: {
-            beginAtZero: true,
-            suggestedMax: (chartTotals.length ? Math.max(...chartTotals) : 0) + 1,
-            title: { display: true, text: '貸出台数' },
-            ticks: {
-              callback: function(value) {
-                if (Number.isInteger(value)) return value;
-              },
-              stepSize: 1
-            }
-          },
-          x: { title: { display: true, text: '年月' } }
-        }
-      }
-    });
-
-    const allData = chartDatasets.flatMap(ds => ds.data);
-    const maxVal = allData.length ? Math.max(...allData) : 0;
-    const yMax = Math.max(maxVal + 1, 5);  
-
-    const ctxItem = document.getElementById('rentalChart').getContext('2d');
-    new Chart(ctxItem, {
-      type: 'bar',
-      data: {
-        labels: chartLabels,
-        datasets: chartDatasets,
-      },
-      options: {
-        responsive: true,
-        plugins: {
-          legend: { position: 'top' },
-        },
-        scales: {
-          y: {
-            beginAtZero: true,
-            suggestedMax: yMax,
-            title: { display: true, text: '貸出台数' },
-            ticks: {
-              callback: function(value) {
-                if (Number.isInteger(value)) return value;
-              },
-              stepSize: 1
-            }
-          },
-          x: { title: { display: true, text: '年月' } }
-        }
-      }
-    });
-  </script>
-
 </div>
+
+{{ labels|json_script:"chart-labels" }}
+{{ datasets|json_script:"chart-flow" }}
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+  const chartLabels = JSON.parse(document.getElementById('chart-labels').textContent);
+  const flowDatasets = JSON.parse(document.getElementById('chart-flow').textContent);
+
+  const INK = '#666666';
+  const GRID = '#e7e7e7';
+
+  new Chart(document.getElementById('rentalFlowChart'), {
+    type: 'bar',
+    data: { labels: chartLabels, datasets: flowDatasets },
+    options: {
+      responsive: true,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        // 系列が1つだけなら見出しが系列名を兼ねるので凡例は出さない
+        legend: {
+          display: flowDatasets.length > 1,
+          position: 'top',
+          labels: { boxWidth: 12, boxHeight: 12, color: INK },
+        },
+        tooltip: {
+          callbacks: {
+            label: (c) => `${c.dataset.label}: ${c.parsed.y} 個`,
+            footer: (items) => `合計: ${items.reduce((s, i) => s + i.parsed.y, 0)} 個`,
+          },
+        },
+      },
+      scales: {
+        x: { stacked: true, title: { display: true, text: '年月', color: INK },
+             ticks: { color: INK }, grid: { display: false } },
+        y: { stacked: true, beginAtZero: true,
+             title: { display: true, text: '貸出数（個）', color: INK },
+             ticks: { color: INK, precision: 0 }, grid: { color: GRID } },
+      },
+    },
+  });
+</script>
 {% endblock %}
 
