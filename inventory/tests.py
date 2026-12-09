@@ -198,3 +198,53 @@ class InventoryItemLockingTestCase(TransactionTestCase):
         # 最新値(0)しか読めない(古い値の1を読めてしまってはいけない)
         self.assertEqual(second_read.get('quantity'), 0)
 
+
+class ChartDataEscapingTestCase(TestCase):
+    """グラフ用データがスクリプトとして解釈されないことのテスト。
+
+    品目名は一般ユーザーが自由に入力でき、その名前は管理者ダッシュボードの
+    集計にも載る。テンプレートがPythonのreprをそのままJSに埋め込んでいると、
+    一般ユーザーが登録した品目名で管理者のブラウザ上にスクリプトを実行できる
+    （保存型XSS・権限昇格）。json_script によるエスケープを固定する。
+    """
+
+    PAYLOAD = '</script><script>window.__pwned = 1;</script>'
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='attacker', password='pass12345')
+        self.admin = User.objects.create_user(
+            username='victim_admin', password='pass12345', is_staff=True
+        )
+        self.item = InventoryItem.objects.create(
+            name=self.PAYLOAD,
+            category='電子機器',
+            quantity=10,
+            is_available=True,
+            added_by=self.user,
+        )
+        # グラフの datasets に品目名が載るよう、貸出を1件作る
+        Rental.objects.create(
+            item=self.item,
+            user=self.user,
+            quantity=1,
+            status='borrowed',
+            expected_return_date=date.today() + timedelta(days=7),
+        )
+
+    def _assert_not_executable(self, response):
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode('utf-8')
+        # 品目名が集計に載っていること（テスト自体が素通りしていないことの確認）
+        self.assertIn('window.__pwned', body)
+        # ただし生の </script> として閉じられていないこと
+        self.assertNotIn(self.PAYLOAD, body)
+
+    def test_user_dashboard_escapes_item_name(self):
+        self.client.force_login(self.user)
+        self._assert_not_executable(self.client.get(reverse('user_dashboard')))
+
+    def test_admin_dashboard_escapes_item_name(self):
+        """一般ユーザーが入れた品目名が管理者画面で実行されないこと。"""
+        self.client.force_login(self.admin)
+        self._assert_not_executable(self.client.get(reverse('admin_dashboard')))
+

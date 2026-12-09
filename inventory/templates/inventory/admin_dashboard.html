@@ -37,18 +37,26 @@
 
 </div>
 
+{{ labels|json_script:"chart-labels" }}
+{{ data|json_script:"chart-totals" }}
+{{ datasets|json_script:"chart-datasets" }}
+
 <!-- Chart.js CDN -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 <script>
+  const chartLabels = JSON.parse(document.getElementById('chart-labels').textContent);
+  const chartTotals = JSON.parse(document.getElementById('chart-totals').textContent);
+  const chartDatasets = JSON.parse(document.getElementById('chart-datasets').textContent);
+
   const ctxMonthly = document.getElementById('monthlyRentalChart').getContext('2d');
   const monthlyRentalChart = new Chart(ctxMonthly, {
       type: 'bar',
       data: {
-          labels: {{ labels|safe }},
+          labels: chartLabels,
           datasets: [{
               label: '貸出台数',
-              data: {{ data|safe }},
+              data: chartTotals,
               backgroundColor: 'rgba(54, 162, 235, 0.7)',
               borderColor: 'rgba(54, 162, 235, 1)',
               borderWidth: 1
@@ -78,8 +86,8 @@
   const rentalChart = new Chart(ctxItem, {
       type: 'bar',
       data: {
-          labels: {{ labels|safe }},
-          datasets: {{ datasets|safe }},
+          labels: chartLabels,
+          datasets: chartDatasets,
       },
       options: {
           responsive: true,
