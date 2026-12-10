@@ -582,7 +582,12 @@ def all_rental_history_view(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def export_rentals_csv(request: HttpRequest) -> HttpResponse:
-    rentals = Rental.objects.filter(user=request.user)
+    # PDF版と同じ並び。順序を指定しないと出力のたびに行順が変わる。
+    rentals = (
+        Rental.objects.filter(user=request.user)
+        .select_related('item')
+        .order_by('-rental_date')
+    )
 
     response = HttpResponse(content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = 'attachment; filename="rental_history.csv"'
@@ -606,7 +611,11 @@ def export_rentals_csv(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def export_rentals_excel(request: HttpRequest) -> HttpResponse:
-    rentals = Rental.objects.filter(user=request.user)
+    rentals = (
+        Rental.objects.filter(user=request.user)
+        .select_related('item')
+        .order_by('-rental_date')
+    )
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -635,7 +644,11 @@ def export_rentals_excel(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def export_rentals_pdf(request: HttpRequest) -> HttpResponse:
-    rentals = Rental.objects.filter(user=request.user).order_by('-rental_date')
+    rentals = (
+        Rental.objects.filter(user=request.user)
+        .select_related('item')
+        .order_by('-rental_date')
+    )
 
     base_url = request.build_absolute_uri('/')
     context = {
@@ -689,7 +702,10 @@ def export_rentals_pdf(request: HttpRequest) -> HttpResponse:
 
 @staff_member_required
 def export_all_rentals_csv(request):
-    rentals = Rental.objects.select_related('user', 'item').all()
+    # PDF版と同じ「利用者ごと・新しい順」。3つの出力形式で中身を揃える。
+    rentals = Rental.objects.select_related('user', 'item').order_by(
+        'user__username', '-rental_date'
+    )
 
     response = HttpResponse(content_type='text/csv; charset=utf-8')
     response['Content-Disposition'] = 'attachment; filename="all_rental_history.csv"'
@@ -714,7 +730,9 @@ def export_all_rentals_csv(request):
 
 @staff_member_required
 def export_all_rentals_excel(request):
-    rentals = Rental.objects.select_related('user', 'item').all()
+    rentals = Rental.objects.select_related('user', 'item').order_by(
+        'user__username', '-rental_date'
+    )
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -745,7 +763,9 @@ def export_all_rentals_excel(request):
 
 @staff_member_required
 def export_all_rentals_pdf(request: HttpRequest) -> HttpResponse:
-    rentals = Rental.objects.all().order_by('user__username', '-rental_date')
+    rentals = Rental.objects.select_related('user', 'item').order_by(
+        'user__username', '-rental_date'
+    )
 
     # ベースURLの取得
     base_url = request.build_absolute_uri('/')
