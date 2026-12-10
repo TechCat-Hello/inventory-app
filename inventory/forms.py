@@ -36,7 +36,12 @@ class InventoryItemForm(forms.ModelForm):
         }
 
 class ItemSearchForm(forms.Form):
-    query = forms.CharField(required=False, label='検索', widget=forms.TextInput(attrs={'placeholder': 'キーワードを入力'}))
+    query = forms.CharField(
+        required=False,
+        label='検索',
+        # 何を検索できるかは画面上に出ていないので、プレースホルダで示す
+        widget=forms.TextInput(attrs={'placeholder': '備品名・カテゴリ・説明'}),
+    )
     stock_filter = forms.ChoiceField(
         required=False,
         label='在庫',

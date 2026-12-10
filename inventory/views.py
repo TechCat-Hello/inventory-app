@@ -381,7 +381,9 @@ def item_list(request: HttpRequest) -> HttpResponse:
 
         if query:
             items = items.filter(
-                Q(name__icontains=query) | Q(description__icontains=query)
+                Q(name__icontains=query)
+                | Q(category__icontains=query)
+                | Q(description__icontains=query)
             )
 
         if stock_filter == 'in_stock':
