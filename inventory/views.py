@@ -544,9 +544,11 @@ def all_rental_history_view(request: HttpRequest) -> HttpResponse:
         with_rental_outstanding(Rental.objects.select_related('user', 'item')),
     )
 
-    # 絞り込みの選択肢も並び順を固定する（未指定だと表示のたびに入れ替わりうる）
-    users = User.objects.order_by('username')
-    items = InventoryItem.objects.order_by('name')
+    # 選んでも必ず0件になる選択肢は出さない。貸出実績のある利用者だけに絞る。
+    # is_staff で除くのではなく実績で絞るのは、管理者が借りた場合にも
+    # 選べるようにするため。並び順も固定する（未指定だと毎回入れ替わりうる）。
+    users = User.objects.filter(rental__isnull=False).distinct().order_by('username')
+    items = InventoryItem.objects.filter(rental__isnull=False).distinct().order_by('name')
 
     return render(request, 'inventory/all_rental_history.html', {
         'rentals': rentals.order_by('-rental_date'),
