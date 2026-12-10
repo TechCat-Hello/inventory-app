@@ -1,7 +1,8 @@
 import threading
 import time
+from unittest import skipUnless
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import TestCase, TransactionTestCase, Client
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -173,6 +174,11 @@ class PermissionTestCase(TestCase):
         self.assertIn('/accounts/login/', response.url)
 
 
+@skipUnless(
+    connection.features.has_select_for_update,
+    'SELECT ... FOR UPDATE をサポートするDBでのみ意味を持つテスト'
+    '（sqliteでは行ロックが無効化されるため必ず失敗する）',
+)
 class InventoryItemLockingTestCase(TransactionTestCase):
     """rental_create が在庫更新の排他制御に使っている
     select_for_update() が、実際にDBレベルで行ロックとして
@@ -191,8 +197,9 @@ class InventoryItemLockingTestCase(TransactionTestCase):
     rental_create の在庫チェックが古い在庫数に基づいて行われる
     (＝同時貸出でオーバーセルが起こる)ことになる。
 
-    注意: sqlite は SELECT ... FOR UPDATE をサポートしないため、
-    このテストは PostgreSQL でのみ意味を持つ。
+    注意: sqlite は SELECT ... FOR UPDATE をサポートせず行ロックが
+    無効化されるため、このテストは PostgreSQL でのみ意味を持つ。
+    sqlite で実行した場合は失敗ではなくスキップになる。
     """
 
     def setUp(self):
