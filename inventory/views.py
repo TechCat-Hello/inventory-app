@@ -539,60 +539,76 @@ def all_rental_history_view(request: HttpRequest) -> HttpResponse:
     if not request.user.is_staff:
         return HttpResponseForbidden("このページは管理者のみアクセス可能です。")
     
-    rentals = Rental.objects.select_related('user', 'item').order_by('-rental_date')
-
-    # フィルター用パラメータを取得
-    user_id = request.GET.get('user')
-    item_id = request.GET.get('item')
-    status = request.GET.get('status')
-    start_date = request.GET.get('start_date')
-    end_date = request.GET.get('end_date')
-
-    if user_id:
-        try:
-            user_id_int = int(user_id)
-            rentals = rentals.filter(user_id=user_id_int)
-        except ValueError:
-            pass
-
-    if item_id:
-        try:
-            item_id_int = int(item_id)
-            rentals = rentals.filter(item_id=item_id_int)
-        except ValueError:
-            pass
-
-    if status:
-        rentals = rentals.filter(status=status)
-
-    if start_date:
-        try:
-            start_date_obj = datetime.strptime(start_date, '%Y-%m-%d')
-            rentals = rentals.filter(rental_date__gte=start_date_obj)
-        except ValueError:
-            pass
-
-    if end_date:
-        try:
-            end_date_obj = datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1)
-            rentals = rentals.filter(rental_date__lt=end_date_obj)  # "翌日の0:00"未満を対象に含める
-        except ValueError:
-            pass
+    rentals, selected = _apply_history_filters(
+        request,
+        with_rental_outstanding(Rental.objects.select_related('user', 'item')),
+    )
 
     # 絞り込みの選択肢も並び順を固定する（未指定だと表示のたびに入れ替わりうる）
     users = User.objects.order_by('username')
     items = InventoryItem.objects.order_by('name')
 
     return render(request, 'inventory/all_rental_history.html', {
-        'rentals': rentals,
+        'rentals': rentals.order_by('-rental_date'),
         'users': users,
         'items': items,
-        'selected_user': user_id or '',
-        'selected_item': item_id or '',
-        'selected_status': status or '',
-        'start_date': start_date or '',
-        'end_date': end_date or '',
+        # ダウンロードのリンクに引き継いで、画面と同じ条件で出力させる
+        'query_string': request.GET.urlencode(),
+        **selected,
     })
+
+
+def _as_int(value) -> Optional[int]:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_aware(value: str, days: int = 0):
+    """'YYYY-MM-DD' を、現在のタイムゾーンでの日時に直す。
+
+    naive な datetime のまま絞り込むと、Django が警告を出したうえで
+    UTCとの時差の分だけ境界がずれる。
+    """
+    try:
+        naive = datetime.strptime(value, '%Y-%m-%d') + timedelta(days=days)
+    except (TypeError, ValueError):
+        return None
+    return make_aware(naive)
+
+
+def _apply_history_filters(request: HttpRequest, rentals):
+    """全貸出履歴の絞り込み。画面と3つのエクスポートで共通に使う。
+
+    片方にしか条件が効かないと、画面で1人分に絞ったのにダウンロードは
+    全件、というずれが起きる。ファイルを開くまで気づけないので、
+    条件はここ1か所に置く。
+    """
+    selected = {
+        'selected_user': _as_int(request.GET.get('user')),
+        'selected_item': _as_int(request.GET.get('item')),
+        'selected_status': request.GET.get('status') or '',
+        'start_date': request.GET.get('start_date') or '',
+        'end_date': request.GET.get('end_date') or '',
+    }
+
+    if selected['selected_user']:
+        rentals = rentals.filter(user_id=selected['selected_user'])
+    if selected['selected_item']:
+        rentals = rentals.filter(item_id=selected['selected_item'])
+    if selected['selected_status']:
+        rentals = rentals.filter(status=selected['selected_status'])
+
+    start = _as_aware(selected['start_date'])
+    if start:
+        rentals = rentals.filter(rental_date__gte=start)
+    # 終了日は「翌日の0:00未満」とし、その日のうちの貸出も対象に含める
+    end = _as_aware(selected['end_date'], days=1)
+    if end:
+        rentals = rentals.filter(rental_date__lt=end)
+
+    return rentals, selected
 
 # ---- 貸出履歴の出力（CSV / Excel / PDF で共通） ----
 
@@ -739,10 +755,12 @@ def _own_rentals(user):
     )
 
 
-def _all_rentals():
-    return Rental.objects.select_related('user', 'item').order_by(
-        'user__username', '-rental_date'
+def _all_rentals(request: HttpRequest):
+    """全ユーザー分。画面と同じ絞り込みを適用して出力する。"""
+    rentals, _ = _apply_history_filters(
+        request, Rental.objects.select_related('user', 'item')
     )
+    return rentals.order_by('user__username', '-rental_date')
 
 
 @login_required
@@ -769,13 +787,13 @@ def export_rentals_pdf(request: HttpRequest) -> HttpResponse:
 
 @staff_member_required
 def export_all_rentals_csv(request):
-    headers, rows = _export_rows(_all_rentals(), include_user=True)
+    headers, rows = _export_rows(_all_rentals(request), include_user=True)
     return _csv_response(headers, rows, 'all_rental_history.csv')
 
 
 @staff_member_required
 def export_all_rentals_excel(request):
-    headers, rows = _export_rows(_all_rentals(), include_user=True)
+    headers, rows = _export_rows(_all_rentals(request), include_user=True)
     return _excel_response(
         headers, rows, 'all_rental_history.xlsx', 'All Rental History'
     )
@@ -783,7 +801,7 @@ def export_all_rentals_excel(request):
 
 @staff_member_required
 def export_all_rentals_pdf(request: HttpRequest) -> HttpResponse:
-    headers, rows = _export_rows(_all_rentals(), include_user=True)
+    headers, rows = _export_rows(_all_rentals(request), include_user=True)
     return _pdf_response(
         request, '全ユーザーの貸出履歴', headers, rows, 'all_rental_history.pdf',
     )

@@ -568,6 +568,55 @@ class ItemListOrderingTestCase(TestCase):
         self.assertEqual(names, ['Aキーボード', 'Bマウス', 'Cディスプレイ'])
 
 
+class FilteredExportTestCase(TestCase):
+    """絞り込んだ条件がダウンロードにも効くことのテスト。
+
+    画面側の絞り込みと、ダウンロードリンクへのクエリ引き継ぎと、
+    エクスポート側での条件適用の3つが揃って初めて成立する。
+    どれか1つが欠けても画面は正常に見え、ファイルを開くまで
+    全件落ちてきていることに気づけない。
+    """
+
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            username='chief', password='pass12345', is_staff=True,
+        )
+        self.alice = User.objects.create_user(username='alice', password='pass12345')
+        self.bob = User.objects.create_user(username='bob', password='pass12345')
+        self.item = InventoryItem.objects.create(
+            name='共用プロジェクター', category='AV機器', total_quantity=10,
+            is_available=True, added_by=self.alice,
+        )
+        for user in [self.alice, self.bob]:
+            Rental.objects.create(
+                item=self.item, user=user, quantity=1, status='borrowed',
+                expected_return_date=date.today() + timedelta(days=7),
+            )
+
+    def _csv_usernames(self, params):
+        self.client.force_login(self.admin)
+        body = self.client.get(
+            reverse('export_all_rentals_csv'), params
+        ).content.decode('utf-8-sig')
+        return [line.split(',')[0] for line in body.strip().splitlines()[1:]]
+
+    def test_export_without_filters_returns_everyone(self):
+        self.assertEqual(sorted(self._csv_usernames({})), ['alice', 'bob'])
+
+    def test_export_applies_the_user_filter(self):
+        self.assertEqual(self._csv_usernames({'user': self.alice.id}), ['alice'])
+
+    def test_download_links_carry_the_current_filters(self):
+        self.client.force_login(self.admin)
+        body = self.client.get(
+            reverse('all_rental_history'), {'user': self.alice.id}
+        ).content.decode()
+
+        self.assertIn(
+            f"{reverse('export_all_rentals_csv')}?user={self.alice.id}", body
+        )
+
+
 class ChartDataEscapingTestCase(TestCase):
     """グラフ用データがスクリプトとして解釈されないことのテスト。
 
