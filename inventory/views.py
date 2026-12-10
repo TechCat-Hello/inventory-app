@@ -20,7 +20,7 @@ from django.http import HttpResponse
 import openpyxl
 from openpyxl.utils import get_column_letter
 from django.template.loader import render_to_string
-from weasyprint import HTML, CSS
+from weasyprint import HTML
 from django.contrib.admin.views.decorators import staff_member_required
 from django.utils.timezone import localtime, make_aware
 import calendar
@@ -698,37 +698,33 @@ def _excel_response(headers, rows, filename: str, sheet_title: str) -> HttpRespo
     return response
 
 
-def _pdf_stylesheet() -> CSS:
-    """PDF用の日本語フォントを埋め込んだスタイルシート。
+def _pdf_font_url() -> str:
+    """PDFに埋め込む日本語フォントのURL。
 
     テンプレートに本番の絶対パスを直書きせず、STATIC_ROOT から組み立てる。
     as_uri() を使うのは、Windows では 'file://' と文字列連結しても
     区切りが \\ のまま残り、正しいURIにならないため。
+
+    この値はテンプレートの <style> に埋める。WeasyPrint は write_pdf() の
+    stylesheets= で渡した CSS 内の @font-face を読み込まず、しかも警告を
+    出さずに既定のフォントへ差し替えてしまう（日本語が豆腐になる）。
     """
     font_path = Path(settings.STATIC_ROOT) / 'fonts' / 'NotoSansCJKjp-Regular.otf'
-    return CSS(string=f"""
-        @font-face {{
-            font-family: 'Noto Sans CJK JP';
-            src: url('{font_path.as_uri()}') format('opentype');
-        }}
-        body {{ font-family: 'Noto Sans CJK JP', sans-serif; font-size: 11px; }}
-        h1 {{ text-align: center; font-size: 16px; margin-bottom: 20px; }}
-        table {{ width: 100%; border-collapse: collapse; }}
-        th, td {{ border: 1px solid #000; padding: 5px; text-align: left; }}
-        th {{ background-color: #f2f2f2; }}
-        tr {{ break-inside: avoid; page-break-inside: avoid; }}
-    """)
+    return font_path.as_uri()
 
 
 def _pdf_response(request, title: str, headers, rows, filename: str) -> HttpResponse:
     base_url = request.build_absolute_uri('/')
     html_string = render_to_string(
         'inventory/rental_export_pdf.html',
-        {'title': title, 'headers': headers, 'rows': _text_rows(rows, blank='―')},
+        {
+            'title': title,
+            'headers': headers,
+            'rows': _text_rows(rows, blank='―'),
+            'font_url': _pdf_font_url(),
+        },
     )
-    pdf = HTML(string=html_string, base_url=base_url).write_pdf(
-        stylesheets=[_pdf_stylesheet()]
-    )
+    pdf = HTML(string=html_string, base_url=base_url).write_pdf()
     response = HttpResponse(pdf, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
     return response

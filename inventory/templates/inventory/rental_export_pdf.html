@@ -1,12 +1,28 @@
 {% comment %}
   貸出履歴のPDF出力。一般ユーザー用と管理者用で共通に使う。
   列の定義は views.py の _export_rows が持ち、CSV・Excel と同じものが渡る。
-  フォントとレイアウトは _pdf_stylesheet() が与えるので、ここには書かない。
+
+  スタイルをここに置いているのは、WeasyPrint が write_pdf() の
+  stylesheets= で渡した CSS 内の @font-face を読み込まないため。
+  警告も出さずに既定のフォントへ差し替わり、日本語が豆腐になる。
+  フォントのURLだけは本番の絶対パスを直書きせず、ビューから受け取る。
 {% endcomment %}<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
   <title>{{ title }}</title>
+  <style>
+    @font-face {
+      font-family: 'Noto Sans CJK JP';
+      src: url("{{ font_url }}") format("opentype");
+    }
+    body { font-family: 'Noto Sans CJK JP', sans-serif; font-size: 11px; }
+    h1 { text-align: center; font-size: 16px; margin-bottom: 20px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #000; padding: 5px; text-align: left; }
+    th { background-color: #f2f2f2; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+  </style>
 </head>
 <body>
   <h1>{{ title }}</h1>
