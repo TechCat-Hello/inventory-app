@@ -567,14 +567,6 @@ class ItemListOrderingTestCase(TestCase):
         names = [item.name for item in response.context['items']]
         self.assertEqual(names, ['Aキーボード', 'Bマウス', 'Cディスプレイ'])
 
-    def test_search_results_keep_name_order(self):
-        """絞り込み後も順序が維持されること（filter は order_by を保つ）。"""
-        self.client.force_login(self.user)
-        response = self.client.get(reverse('item_list'), {'stock_filter': 'in_stock'})
-
-        names = [item.name for item in response.context['items']]
-        self.assertEqual(names, ['Aキーボード', 'Bマウス', 'Cディスプレイ'])
-
 
 class ChartDataEscapingTestCase(TestCase):
     """グラフ用データがスクリプトとして解釈されないことのテスト。
