@@ -93,6 +93,8 @@
       plugins: {
         legend: legendFor(flowDatasets),
         tooltip: {
+          // その月に貸出のなかった品目まで「0 個」と並べると読めないので省く
+          filter: (item) => item.parsed.y !== 0,
           callbacks: {
             label: (c) => `${c.dataset.label}: ${c.parsed.y} 個`,
             footer: (items) => `合計: ${items.reduce((s, i) => s + i.parsed.y, 0)} 個`,
