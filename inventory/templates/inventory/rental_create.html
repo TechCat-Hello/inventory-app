@@ -1,50 +1,69 @@
 {% extends "base.html" %}
 
-{% block title %}備品貸出登録{% endblock %}
+{% block title %}備品の貸出{% endblock %}
 
 {% block content %}
-<div style="max-width: 600px; margin: 0 auto; padding: 2rem; border: 1px solid #ccc; border-radius: 8px; background-color: #f9f9f9;">
-
-  <h1 style="font-size: 1.8rem; font-weight: bold; margin-bottom: 1rem;">備品貸出登録</h1>
-
-  {% if item %}
-    <p style="font-size: 1.1rem; margin-bottom: 1.5rem;">貸出する備品：<strong>{{ item.name }}</strong></p>
-  {% endif %}
-
-  <form method="post">
-    {% csrf_token %}
-
-    <div style="margin-bottom: 1.2rem;">
-      <label for="id_quantity" style="display: block; font-weight: bold; margin-bottom: 0.5rem;">数量</label>
-      {{ form.quantity }}
-      {% if form.quantity.errors %}
-        <div style="color: red; margin-top: 0.5rem;">{{ form.quantity.errors }}</div>
-      {% endif %}
+<div class="container mt-4" style="max-width: 640px;">
+  <div class="card shadow rounded-3">
+    <div class="card-header bg-primary text-white">
+      <h2 class="mb-0">備品の貸出</h2>
     </div>
+    <div class="card-body">
 
-    <div style="margin-bottom: 1.2rem;">
-      <label for="id_expected_return_date" style="display: block; font-weight: bold; margin-bottom: 0.5rem;">予定返却日</label>
-      {{ form.expected_return_date }}
-      {% if form.expected_return_date.errors %}
-        <div style="color: red; margin-top: 0.5rem;">{{ form.expected_return_date.errors }}</div>
+      {% if item %}
+        <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-4">
+          <div>
+            <div class="text-muted small">貸出する備品</div>
+            <div class="fs-5 fw-bold">{{ item.name }}</div>
+          </div>
+          <div class="text-end">
+            <div class="text-muted small">貸出可能</div>
+            <div class="fs-4 fw-bold">{{ available }} 個</div>
+          </div>
+        </div>
       {% endif %}
+
+      {% comment %}
+        在庫0のときはフォームを出さない。出しても必ず検証で弾かれるため、
+        入力させる前に理由を示す。
+      {% endcomment %}
+      {% if available <= 0 %}
+        <div class="alert alert-secondary">
+          この備品は現在すべて貸出中のため、借りることができません。
+        </div>
+        <a href="{% url 'item_detail' item.pk %}" class="btn btn-outline-secondary">備品の詳細を見る</a>
+        <a href="{% url 'item_list' %}" class="btn btn-outline-secondary ms-2">備品一覧に戻る</a>
+      {% else %}
+        <form method="post">
+          {% csrf_token %}
+
+          {% if form.non_field_errors %}
+            <div class="alert alert-danger">{{ form.non_field_errors }}</div>
+          {% endif %}
+
+          {% for field in form %}
+            <div class="mb-3">
+              <label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>
+              {{ field }}
+              {% if field.help_text %}
+                <div class="form-text">{{ field.help_text }}</div>
+              {% endif %}
+              {% for error in field.errors %}
+                <div class="text-danger small">{{ error }}</div>
+              {% endfor %}
+            </div>
+          {% endfor %}
+
+          <button type="submit" class="btn btn-success">貸出を登録する</button>
+          <a href="{% url 'item_list' %}" class="btn btn-outline-secondary ms-2">キャンセル</a>
+        </form>
+      {% endif %}
+
     </div>
+  </div>
 
-    {% if form.non_field_errors %}
-      <div style="color: white; background-color: #dc3545; padding: 0.5rem; border-radius: 4px; margin-bottom: 1rem;">
-        {{ form.non_field_errors }}
-      </div>
-    {% endif %}
-
-    <button type="submit" style="padding: 0.5rem 1.5rem; background-color: #007bff; color: white; border: none; border-radius: 4px; font-weight: bold;">貸し出し登録</button>
-  </form>
-
-  <p style="margin-top: 1.5rem;">
-    <a href="{% url 'user_dashboard' %}" style="color: #007bff; text-decoration: none;">← ユーザーダッシュボードに戻る</a>
-  </p>
-
+  <div class="mt-3">
+    <a href="{% url 'user_dashboard' %}" class="text-decoration-underline text-primary">← ユーザーダッシュボードに戻る</a>
+  </div>
 </div>
 {% endblock %}
-
-
-

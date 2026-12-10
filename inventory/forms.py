@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django import forms
 from .models import InventoryItem, Rental
 from .selectors import available_quantity
@@ -53,15 +55,39 @@ class ItemSearchForm(forms.Form):
     )
 
 class RentalForm(forms.ModelForm):
+    # quantity をここで宣言し直しているのは、モデルの PositiveIntegerField から
+    # 作ると min_value=0 になり、0個の貸出が通ってしまうため。Meta.widgets で
+    # min=1 を指定しても、フィールド側の min_value=0 に上書きされる。
+    quantity = forms.IntegerField(
+        min_value=1,
+        label='数量',
+        widget=forms.NumberInput(attrs={'class': 'form-control'}),
+    )
     expected_return_date = forms.DateField(
-        widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control', 'required': 'required'}),
+        widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}),
         label='予定返却日',
-        required=True  
+        required=True,
     )
 
     class Meta:
         model = Rental
         fields = ['quantity', 'expected_return_date']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        today = timezone.localdate()
+        # 過去の日付は clean で弾くが、そもそも選べないようにしておく
+        self.fields['expected_return_date'].widget.attrs['min'] = today.isoformat()
+        self.initial.setdefault('expected_return_date', today + timedelta(days=7))
+
+        # 何個まで借りられるかを入力欄の制約とヘルプの両方に出す。
+        # 画面に書いていないと、超過して初めてエラーで知ることになる。
+        item = self.initial.get('item')
+        if item is not None:
+            available = available_quantity(item)
+            self.fields['quantity'].widget.attrs['max'] = available
+            self.fields['quantity'].help_text = f'貸出可能: {available} 個'
 
     def clean(self):
         cleaned_data = super().clean()

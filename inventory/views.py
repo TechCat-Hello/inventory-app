@@ -469,24 +469,30 @@ def rental_create(request: HttpRequest, item_id: Optional[int] = None) -> HttpRe
             rental.status = 'borrowed'
 
             # 空き数は保存値ではなく導出値。行ロックを取った後に数え直す。
+            # フォームの検証を通ってからここに来るまでに、他の人が
+            # 借りてしまっている可能性があるため。
             available = available_quantity(item)
             if rental.quantity > available:
-                messages.error(request, f"在庫数（{available}個）より多くは貸し出せません。")
+                # 画面から追い出さず、入力内容を保ったままエラーを出す
+                form.add_error('quantity', f'現在の貸出可能数は {available} 個です。')
+            else:
+                # 貸出イベントを1件積むだけ。在庫カウンタは持たない。
+                rental.save()
+
+                messages.success(
+                    request,
+                    f"{rental.item.name} を貸し出しました（予定返却日: {rental.expected_return_date}）。"
+                )
                 return redirect('user_dashboard')
-
-            # 貸出イベントを1件積むだけ。在庫カウンタは持たない。
-            rental.save()
-
-            messages.success(
-                request,
-                f"{rental.item.name} を貸し出しました（予定返却日: {rental.expected_return_date}）。"
-            )
-            return redirect('user_dashboard')
     else:
         # GETリクエスト時にも item を initial に渡す
         form = RentalForm(initial={'item': item})
 
-    return render(request, 'inventory/rental_create.html', {'form': form, 'item': item})
+    return render(request, 'inventory/rental_create.html', {
+        'form': form,
+        'item': item,
+        'available': available_quantity(item) if item else 0,
+    })
 
 @login_required
 def rental_list(request: HttpRequest) -> HttpResponse:
