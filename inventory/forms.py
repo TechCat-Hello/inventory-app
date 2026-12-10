@@ -81,13 +81,14 @@ class RentalForm(forms.ModelForm):
         self.fields['expected_return_date'].widget.attrs['min'] = today.isoformat()
         self.initial.setdefault('expected_return_date', today + timedelta(days=7))
 
-        # 何個まで借りられるかを入力欄の制約とヘルプの両方に出す。
-        # 画面に書いていないと、超過して初めてエラーで知ることになる。
+        # 1個だけ借りる場合はそのまま送信できるようにしておく
+        self.initial.setdefault('quantity', 1)
+
+        # 貸出可能数は画面側（カードのヘッダー）に出しているので、
+        # ここでは入力の上限として設定するだけに留める。
         item = self.initial.get('item')
         if item is not None:
-            available = available_quantity(item)
-            self.fields['quantity'].widget.attrs['max'] = available
-            self.fields['quantity'].help_text = f'貸出可能: {available} 個'
+            self.fields['quantity'].widget.attrs['max'] = available_quantity(item)
 
     def clean(self):
         cleaned_data = super().clean()
