@@ -231,6 +231,8 @@ python manage.py test
 画像ではなく Mermaid で記述しています。カラム名を変更したときに図だけ古くなることを避けるためで、
 実際に `quantity` → `total_quantity` の改名時にそれが起きました。
 
+図には主キー・外部キーと、設計の要になる数量カラムだけを載せています。全カラムは下の表を参照してください。
+
 ```mermaid
 erDiagram
     User ||--o| Profile : "has"
@@ -243,30 +245,17 @@ erDiagram
     User {
         bigint id PK
         varchar username
-        varchar email
-        varchar password
-        boolean is_staff
-        datetime date_joined
     }
 
     Profile {
         bigint id PK
         bigint user_id FK "OneToOne"
-        boolean is_admin
-        varchar department
     }
 
     InventoryItem {
         bigint id PK
-        varchar name
-        varchar category
-        int total_quantity "保有総数（不変）"
-        varchar location
-        text description
-        boolean is_available
-        datetime created_at
-        datetime updated_at
         bigint added_by_id FK
+        int total_quantity "保有総数（不変）"
     }
 
     Rental {
@@ -274,18 +263,13 @@ erDiagram
         bigint item_id FK
         bigint user_id FK
         int quantity "借りた数（不変）"
-        datetime rental_date
-        date expected_return_date
-        date return_date "NULL可"
-        varchar status "borrowed / returned"
     }
 
     ReturnLog {
         bigint id PK
         bigint rental_id FK
         bigint returned_by_id FK "NULL可"
-        int returned_quantity
-        datetime returned_at
+        int returned_quantity "返却した数"
     }
 ```
 
