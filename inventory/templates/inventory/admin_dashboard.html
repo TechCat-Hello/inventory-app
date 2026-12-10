@@ -116,6 +116,9 @@
     options: {
       responsive: true,
       interaction: { mode: 'index', intersect: false },
+      // 100%の点が上端の線に乗るので、描画領域の外側に余白を取って欠けを防ぐ
+      // （データセット側で clip: false にしてある）
+      layout: { padding: { top: 14 } },
       plugins: {
         legend: legendFor(utilizationDatasets),
         tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.parsed.y}%` } },
@@ -123,8 +126,9 @@
       scales: {
         x: { title: { display: true, text: '年月', color: INK },
              ticks: { color: INK }, grid: { display: false } },
-        // 100%の系列が上端の線と重なって読めなくなるため余白を足す
-        y: { beginAtZero: true, suggestedMax: 100, grace: 8,
+        // 稼働率は100%が上限の指標。grace で軸を伸ばすと目盛り幅に合わせて
+        // 120%まで切り上がり「100%を超えうる」と誤読されるので max で止める。
+        y: { beginAtZero: true, max: 100,
              title: { display: true, text: '稼働率（%）', color: INK },
              ticks: { color: INK, stepSize: 20, callback: (v) => `${v}%` },
              grid: { color: GRID } },

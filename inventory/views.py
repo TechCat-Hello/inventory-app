@@ -135,7 +135,18 @@ def _line_dataset(label: str, data: list, color: str) -> Dict[str, Any]:
         'pointHoverRadius': 7,
         'tension': 0.2,
         'fill': False,
+        # 軸の上限ちょうどの値でもマーカーが欠けないようにする
+        'clip': False,
     }
+
+
+def _folded_label(names: list) -> str:
+    """畳んだ系列につける名前。
+
+    1つしかないなら「その他」で隠さず品名を出す。色を増やさないための
+    仕組みであって、名前を伏せること自体に意味はない。
+    """
+    return names[0] if len(names) == 1 else f'その他（{len(names)}品目）'
 
 
 def _area_dataset(label: str, data: list, color: str, fill: str) -> Dict[str, Any]:
@@ -178,7 +189,7 @@ def monthly_rental_flow(rentals):
     ]
     if folded:
         datasets.append(_bar_dataset(
-            f'その他（{len(folded)}品目）',
+            _folded_label(folded),
             [sum(per_month[m].get(name, 0) for name in folded) for m in labels],
             OTHER_COLOR,
         ))
@@ -250,7 +261,7 @@ def monthly_utilization(labels):
     if folded:
         denominator = sum(totals[i] for i in folded)
         datasets.append(_line_dataset(
-            f'その他（{len(folded)}品目）',
+            _folded_label([names.get(i, '') for i in folded]),
             [
                 round(sum(outstanding[i][n] for i in folded) / denominator * 100, 1)
                 for n in range(len(labels))
