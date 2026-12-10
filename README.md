@@ -1,13 +1,13 @@
 # 📦 Inventory Manager（備品管理アプリ）
 
-個人開発で制作したDjango製の備品管理アプリです。  
-ログイン機能、ユーザー管理や備品の貸出・返却機能、データの可視化を備えています。
+個人開発で制作したDjango製の備品管理アプリです。
+ログイン機能、ユーザー管理や備品の貸出・返却機能、貸出状況の可視化を備えています。
 
 ---
 
 ## 🌐 アプリURL（本番環境）
 
-🔗 https://inventory-app-x0qh.onrender.com  
+🔗 https://inventory-app-x0qh.onrender.com
 
 ---
 
@@ -24,10 +24,10 @@
 
 ## 🔒 本番環境での制限事項
 
-- **新規登録はできません**  
-  → 新規登録ボタンを押すと「現在、新規登録はできません」と表示されます。
+- **新規登録はできません**
+  → 「本番環境では新規登録できません。」と表示されます。
 
-- **パスワードリセットは無効化されています**  
+- **パスワードリセットは無効化されています**
   → 入力したメールアドレス宛にリセットメールは送信されません。
 
 ---
@@ -35,14 +35,55 @@
 ## 🛠 主な機能
 
 - ユーザー登録・ログイン（※本番では制限あり）
-- ユーザー種別によるダッシュボードの切り替え  
-  - 管理者：全備品の閲覧・登録・貸出状況管理  
-  - 一般ユーザー：自身が登録した備品と貸出状況のみ閲覧・操作可能
+- ユーザー種別によるダッシュボードの切り替え
+  - **管理者**：全ユーザーの貸出状況の把握、貸出履歴の絞り込みと出力
+  - **一般ユーザー**：全備品の閲覧・貸出。備品の編集・削除は自分が登録したものに限る
 - 備品のCRUD（作成・更新・削除）
-- 貸出・返却管理（貸出個数・返却予定日の指定）
-- 月別の貸出数グラフの表示
-- CSV / Excel / PDF 形式での出力（一般ユーザー・管理者ともに使用可能）
+- 備品の検索（備品名・カテゴリ・説明）と在庫有無での絞り込み
+- 貸出・返却管理（貸出個数・返却予定日の指定、**1個ずつの部分返却に対応**）
+- 月別の推移グラフ
+  - 管理者：①月別貸出実績（品目別の積み上げ棒） ②月末時点の稼働率 ③月別の延滞件数
+  - 一般ユーザー：月別貸出実績（品目別の積み上げ棒）と、返却期限までの残日数
+- 貸出履歴の CSV / Excel / PDF 出力（一般ユーザー・管理者ともに使用可能）
+  - 管理者側は**画面で絞り込んだ条件がそのまま出力にも反映**されます
 
+---
+
+## 💡 設計上のポイント
+
+### 在庫数を保存せず、イベントから導出する
+
+このアプリでは **「現在の在庫数」をどこにも保存していません**。
+保存するのは次の3つの事実だけで、空き数・未返却数・稼働率はすべてそこから計算します。
+
+| 保存するもの | 内容 |
+|---|---|
+| `InventoryItem.total_quantity` | 保有している総数。貸出・返却では変化しない |
+| `Rental.quantity` | 借りた数。**返却しても減らさない**（履歴として不変） |
+| `ReturnLog` | 1件ごとの返却イベント |
+
+```
+空き数   = 保有総数 − Σ(貸出数) + Σ(返却数)
+未返却数 = 貸出数 − Σ(その貸出に紐づく返却数)
+```
+
+貸出のたびにカウンタを増減させる作りにすると、**過去の月のグラフが返却のたびに書き換わります**。
+「2026年1月に何個貸し出したか」は確定した事実のはずなのに、後から返却すると減ってしまうためです。
+不変のイベントだけを残すことで、過去の集計値が動かないこと、部分返却を正しく表現できることの両方を満たしています。
+
+導出のロジックは [`inventory/selectors.py`](inventory/selectors.py) にまとめ、相関サブクエリで1クエリに収めています。
+
+### 同時貸出による在庫のマイナスを防ぐ
+
+残り1個の備品を2人が同時に借りようとすると、在庫チェックと保存の間に割り込みが起きます。
+`select_for_update()` で対象行をロックし、ロック取得後に空き数を数え直してから保存しています
+（[`inventory/views.py`](inventory/views.py) の `rental_create`）。
+
+### グラフデータのエスケープ
+
+品目名は一般ユーザーが自由に入力でき、その名前は管理者のグラフにも載ります。
+Pythonの `repr` をそのままJavaScriptに埋めると、品目名経由で管理者のブラウザ上にスクリプトを実行できてしまうため
+（保存型XSS・権限昇格）、`json_script` を通しています。
 
 ---
 
@@ -50,100 +91,111 @@
 
 ### ログイン画面
 
-アプリケーションの入口として、ユーザー認証を行うログイン画面です。  
-ログイン後は、ユーザーの権限に応じて **一般ユーザーダッシュボードまたは管理者ダッシュボードにリダイレクト** されます。  
+アプリケーションの入口として、ユーザー認証を行うログイン画面です。
+ログイン後は、ユーザーの権限に応じて **一般ユーザーダッシュボードまたは管理者ダッシュボードにリダイレクト** されます。
 ※本番環境では新規登録は無効化されています。
 
 ![ログイン画面](screenshots/login.png)
 
-### 1. 貸出一覧表（ダッシュボード上部）
+### 1. 貸出一覧表（一般ユーザーダッシュボード上部）
 
-ユーザーが借用中の備品を一覧表示します。  
-返却予定日や貸出個数などが確認でき、表下部には以下の**ファイル出力ボタン**を実装しています：
-
-- 📄 CSV形式でのダウンロード
-- 📊 Excel形式でのダウンロード
-- 🖨️ PDF形式でのダウンロード（印刷対応）
-
-これにより、ユーザーは自身の貸出状況を自由に保存・印刷できます。
+自分が借りている備品を一覧表示します。
+「未返却 / 貸出数」で部分返却の状況が分かり、返却予定日のセルには残日数のバッジを表示します（延滞・期限間近は色で区別）。
+表の下には CSV / Excel / PDF のダウンロードボタンを置いています。
 
 ![貸出一覧表＋出力ボタン](screenshots/user_rental_export_buttons.png)
 
-### 2. リアルタイム貸出グラフ（ダッシュボード下部）
-リアルタイムで更新される 2 種類のグラフを表示しています：
+### 2. 月別貸出実績グラフ（一般ユーザーダッシュボード下部）
 
-- 📅 現在貸出中の備品数
-- 📦 品目別　現在貸出中の備品数
+自分がその月に何をどれだけ借りたかを、品目別の積み上げ棒で表示します。
+**借りた月に計上するため、返却しても過去の月の値は変わりません。**
+表示は直近12か月ですが、集計にはそれ以前の貸出も含まれます。
 
-![リアルタイム貸出グラフ](screenshots/user_rentals_charts.png)
-
+![月別貸出実績グラフ](screenshots/user_rentals_charts.png)
 
 ### 管理者ダッシュボード
-ログイン後に表示される管理者用のメイン画面です。  
-全体の貸出状況グラフのほか、管理機能にアクセスするためのボタンが配置されています。：
 
-⚙️ 管理画面へ移動するためのボタン（Django管理サイトリンク）  
-📄 全ユーザーの貸出履歴一覧ページへのリンクボタン  
-📊 月別・リアルタイム集計の貸出中備品数（全ユーザー対象）グラフ  
-📦 月別・リアルタイム集計の品目別貸出中備品数（全ユーザー対象）グラフ  
+全ユーザーを対象とした3種類のグラフを表示します。
 
-これにより、管理者はユーザー全体の貸出状況の把握や備品管理業務を一画面で効率的に行うことが可能です。
+| グラフ | 種類 | 見ているもの |
+|---|---|---|
+| ①月別 貸出実績 | 積み上げ棒 | その月に何個貸し出したか（フロー） |
+| ②月末時点の稼働率 | 折れ線 | 各月末に何割が貸出中だったか（ストック） |
+| ③月別 延滞件数 | 面グラフ | 各月末に期限超過が何件あったか |
 
-![admin_dashboard](screenshots/admin_dashboard.png)
+フロー（期間内に起きた量）とストック（ある時点の残高）を分けており、①は確定すると動かない値、②③は月末時点で数え直す値です。
 
-### 全ユーザーの貸出履歴一覧（出力機能付き）
-管理者ダッシュボードのボタンから遷移できる、全ユーザーの貸出履歴を確認・出力できるページです。:
+![管理者ダッシュボード](screenshots/admin_dashboard.png)
 
--  貸出状況を一覧で表示
-- 📄 CSV形式でのダウンロード
-- 📊 Excel形式でのダウンロード
-- 🖨️ PDF形式でのダウンロード（印刷対応）
+### 全ユーザーの貸出履歴一覧（絞り込み・出力機能付き）
 
-![rental_history_admin_view](screenshots/rental_history_admin_view.png)
+管理者ダッシュボードから遷移できる、全ユーザーの貸出履歴ページです。
+
+- ユーザー・備品・ステータス・貸出日の範囲で絞り込み
+- 絞り込んだ条件のまま CSV / Excel / PDF でダウンロード
+- 絞り込みの選択肢には、貸出実績のあるユーザー・備品だけを表示
+
+![全ユーザーの貸出履歴](screenshots/rental_history_admin_view.png)
 
 ### 備品一覧画面（一般ユーザー）
 
-一般ユーザーがダッシュボードの「備品一覧を確認・借りる」ボタンをクリックすると表示される画面です。    
-各行の右端にある「貸出」ボタンから、貸出申請フォームへ進むことができます。
+全備品を一覧表示し、備品名・カテゴリ・説明からキーワード検索できます。
+貸出可能数が0の備品は「在庫なし」と表示し、貸出ボタン自体を出しません。
 
 ![備品一覧画面](screenshots/rentable_items_list.png)
 
+### 備品詳細画面（一般ユーザー）
+
+貸出可能数・貸出中・保有総数を並べて表示します。いずれも保存値ではなく、貸出・返却イベントからの導出値です。
+
+![備品詳細画面](screenshots/item_detail.png)
+
 ### 貸出申請フォーム（一般ユーザー）
 
-「貸出」ボタンをクリックすると遷移する、貸出申請用の入力フォーム画面です。  
-選択した備品について、以下の情報を入力して申請します：
-
-- 貸出する個数  
-- 返却予定日（カレンダーから選択）  
+貸出する個数と返却予定日を入力します。
+貸出可能数を画面に表示し、入力欄の上限にも設定しているため、超過した数を入力して初めてエラーに気づく、という状態になりません。
 
 ![貸出申請フォーム](screenshots/item_rental_registration_form.png)
 
-
 ### データ出力機能　一例（PDF）
 
-本アプリでは、一般ユーザー・管理者ともに以下の形式で貸出履歴のダウンロードが可能です。
+CSV・Excel・PDF の3形式は同じ列構成で出力されます。
 
-- 📄 CSV形式でのダウンロード
-- 📊 Excel形式でのダウンロード
-- 🖨️ PDF形式でのダウンロード（印刷対応） 
+```
+（管理者）ユーザー名 / 備品名 / 数量 / 未返却 / 貸出日 / 返却予定日 / 返却日 / ステータス
+（一般）  備品名 / 数量 / 未返却 / 貸出日 / 返却予定日 / 返却日 / ステータス
+```
 
-以下は管理者用PDF出力の画面イメージの一例です。
+Excel では日付を文字列ではなく日付セルとして書き込んでいるため、ダウンロード後にそのまま並べ替え・絞り込みができます。
 
 ![管理者用レンタル履歴PDF](screenshots/admin_pdf.png)
-
 
 ---
 
 ## ⚙️ 使用技術
 
-- Python 3.x  
-- Django 4.x  
-- PostgreSQL（開発・本番共通で使用）  
-- Bootstrap / HTML / CSS（フロントエンド）  
-- Docker（開発環境およびPostgreSQLコンテナ含む）  
-- Render（アプリのデプロイ）  
+- Python 3.13
+- Django 5.2（LTS）
+- PostgreSQL（Docker / 本番で使用）
+- Bootstrap 5 / HTML / CSS（フロントエンド）
+- Chart.js 4.4（グラフ描画）
+- openpyxl（Excel出力） / WeasyPrint（PDF出力）
+- Docker（開発環境およびPostgreSQLコンテナ含む）
+- Render（アプリのデプロイ）
 - Supabase（PostgreSQLのホスティング）
 
+---
+
+## 🧪 テスト
+
+```bash
+python manage.py test
+```
+
+セキュリティ（権限・XSS）、排他制御、集計の境界条件、環境差で表面化する不具合を中心に23件あります。
+網羅よりも「なぜそれを固定する必要があるのか」を説明できるものに絞っています。
+
+なお、行ロックのテスト1件は `SELECT ... FOR UPDATE` をサポートするDBでのみ実行されます（SQLiteでは自動的にスキップされます）。
 
 ---
 
@@ -153,10 +205,68 @@
 
 ### ER図
 
-以下は、本アプリケーションのER図です。  
-データベースのテーブル間の関係性を視覚的に表現しています。
+画像ではなく Mermaid で記述しています。カラム名を変更したときに図だけ古くなることを避けるためで、
+実際に `quantity` → `total_quantity` の改名時にそれが起きました。
 
-![ER図](screenshots/inventory_ER.png)
+```mermaid
+erDiagram
+    User ||--o| Profile : "has"
+    User ||--o{ InventoryItem : "added_by（登録）"
+    User ||--o{ Rental : "user（借用）"
+    User ||--o{ ReturnLog : "returned_by（返却処理）"
+    InventoryItem ||--o{ Rental : "item"
+    Rental ||--o{ ReturnLog : "rental"
+
+    User {
+        bigint id PK
+        varchar username
+        varchar email
+        varchar password
+        boolean is_staff
+        datetime date_joined
+    }
+
+    Profile {
+        bigint id PK
+        bigint user_id FK "OneToOne"
+        boolean is_admin
+        varchar department
+    }
+
+    InventoryItem {
+        bigint id PK
+        varchar name
+        varchar category
+        int total_quantity "保有総数（不変）"
+        varchar location
+        text description
+        boolean is_available
+        datetime created_at
+        datetime updated_at
+        bigint added_by_id FK
+    }
+
+    Rental {
+        bigint id PK
+        bigint item_id FK
+        bigint user_id FK
+        int quantity "借りた数（不変）"
+        datetime rental_date
+        date expected_return_date
+        date return_date "NULL可"
+        varchar status "borrowed / returned"
+    }
+
+    ReturnLog {
+        bigint id PK
+        bigint rental_id FK
+        bigint returned_by_id FK "NULL可"
+        int returned_quantity
+        datetime returned_at
+    }
+```
+
+空き数・未返却数はカラムとして持たず、`InventoryItem.total_quantity`、`Rental.quantity`、`ReturnLog` から導出します。
 
 ### テーブル構成
 
@@ -197,13 +307,15 @@ Django標準の認証ユーザーテーブル
 | id | INTEGER | 主キー |
 | name | VARCHAR | 備品名 |
 | category | VARCHAR | カテゴリ |
-| quantity | INTEGER | 在庫数 |
+| total_quantity | INTEGER | **保有総数**（貸出・返却では変化しない） |
 | location | VARCHAR | 保管場所 |
 | description | TEXT | 説明 |
-| is_available | BOOLEAN | 利用可能フラグ |
+| is_available | BOOLEAN | 一覧に表示して貸出を受け付けるか |
 | created_at | DATETIME | 作成日時 |
 | updated_at | DATETIME | 更新日時 |
 | added_by_id | INTEGER | 外部キー → User（登録者） |
+
+> 現在の空き数はカラムとして持たず、`total_quantity − 貸出中数` で導出します。
 
 ---
 
@@ -216,11 +328,13 @@ Django標準の認証ユーザーテーブル
 | id | INTEGER | 主キー |
 | item_id | INTEGER | 外部キー → InventoryItem |
 | user_id | INTEGER | 外部キー → User（借用者） |
-| quantity | INTEGER | 貸出個数 |
+| quantity | INTEGER | **借りた数**（返却しても減らさない） |
 | rental_date | DATETIME | 貸出日時 |
 | expected_return_date | DATE | 返却予定日 |
-| return_date | DATE | 実際の返却日（NULL可） |
+| return_date | DATE | 全数の返却が完了した日（NULL可） |
 | status | VARCHAR | ステータス（borrowed/returned） |
+
+> 未返却数は `quantity − 紐づく ReturnLog の合計` で導出します。
 
 ---
 
@@ -239,12 +353,12 @@ Django標準の認証ユーザーテーブル
 ### リレーションシップ
 
 ```
-User (1) ── (1) Profile                          
-User (1) ──< (0..N) InventoryItem (added_by)    
-User (1) ──< (0..N) Rental (user)               
-User (1) ──< (0..N) ReturnLog (returned_by)     
-InventoryItem (1) ──< (0..N) Rental             
-Rental (1) ──< (0..N) ReturnLog                 
+User (1) ── (1) Profile
+User (1) ──< (0..N) InventoryItem (added_by)
+User (1) ──< (0..N) Rental (user)
+User (1) ──< (0..N) ReturnLog (returned_by)
+InventoryItem (1) ──< (0..N) Rental
+Rental (1) ──< (0..N) ReturnLog
 ```
 
 ---
@@ -278,7 +392,7 @@ docker compose exec web python manage.py createsuperuser
 ```
 
 ## 🌐 アプリへのアクセス
-アプリ本体: http://localhost:8000  
+アプリ本体: http://localhost:8000
 管理画面: http://localhost:8000/admin/
 
 ## 📦 依存管理（requirements の管理）
@@ -309,7 +423,7 @@ pip install -r requirements.txt
 ---
 
 ## ⚙️ 環境変数の設定
-このアプリでは環境変数を `.env` ファイルで管理しています。  
+このアプリでは環境変数を `.env` ファイルで管理しています。
 以下の手順で `.env` ファイルを設定してください。
 
 1. プロジェクトルートにある `.env.example` をコピーします：
@@ -328,12 +442,9 @@ pip install -r requirements.txt
 ---
 
 ## License
-This project is licensed under the MIT License.  
+This project is licensed under the MIT License.
 See the [MIT License](./LICENSE) file for details.
 
 ## 📮 Author
-TechCat  
+TechCat
 GitHub: https://github.com/TechCat-Hello
-
-
-
