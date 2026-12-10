@@ -417,7 +417,9 @@ def item_create(request):
             return redirect('item_detail', pk=item.pk)  # 備品一覧にリダイレクト
     else:
         form = InventoryItemForm()
-    return render(request, 'inventory/item_form.html', {'form': form, 'title': '備品登録'})
+    return render(request, 'inventory/item_form.html', {
+        'form': form, 'title': '備品の登録', 'submit_label': '登録',
+    })
 
 # 編集
 @login_required
@@ -430,7 +432,9 @@ def item_update(request, pk):
             return redirect('user_dashboard')
     else:
         form = InventoryItemForm(instance=item)
-    return render(request, 'inventory/item_form.html', {'form': form, 'title': '備品編集'})
+    return render(request, 'inventory/item_form.html', {
+        'form': form, 'title': '備品の編集', 'submit_label': '更新',
+    })
 
 # 削除（確認画面あり）
 @login_required
