@@ -25,6 +25,7 @@
     </p>
     <canvas id="rentalFlowChart" height="300"></canvas>
     <p style="font-size: 0.85rem; color: #666666; margin-top: 0.75rem;">
+      ※直近12か月のみ表示しています。それ以前は「全ユーザーの貸出履歴」から確認できます。<br>
       ※貸し出した月に計上します。返却しても過去の月の実績は変わりません。
     </p>
   </div>
@@ -37,6 +38,7 @@
     </p>
     <canvas id="utilizationChart" height="300"></canvas>
     <p style="font-size: 0.85rem; color: #666666; margin-top: 0.75rem;">
+      ※直近12か月のみ表示しています。<br>
       ※分母は<strong>現在の</strong>保有総数です。備品の増減履歴は保持していないため、
       保有数を変更すると過去の月の稼働率も変わります。
     </p>
@@ -51,6 +53,7 @@
     {% if overdue_datasets %}
       <canvas id="overdueChart" height="220"></canvas>
       <p style="font-size: 0.85rem; color: #666666; margin-top: 0.75rem;">
+        ※直近12か月のみ表示しています。<br>
         ※台数ではなく件数です。予定返却日が月末当日の貸出は、まだ延滞に含めません。
       </p>
     {% else %}

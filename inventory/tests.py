@@ -376,6 +376,59 @@ class UtilizationChartTestCase(TestCase):
         self.assertEqual(response.context['utilization_datasets'], [])
 
 
+class ChartWindowTestCase(TestCase):
+    """グラフの表示は直近12か月だが、集計はそれ以前のイベントも含むこと。
+
+    稼働率と延滞件数は「その月末時点の残高」なので、表示期間の外で起きた
+    貸出も反映されていなければならない。表示期間で貸出を絞り込むような
+    「最適化」を入れると、古い貸出が消えて数字が静かに小さくなる。
+    """
+
+    def setUp(self):
+        self.admin = User.objects.create_user(
+            username='chief2', password='pass12345', is_staff=True
+        )
+        self.user = User.objects.create_user(username='member2', password='pass12345')
+        self.item = InventoryItem.objects.create(
+            name='書画カメラ',
+            category='AV機器',
+            total_quantity=4,
+            is_available=True,
+            added_by=self.user,
+        )
+
+    def test_window_is_12_months_but_older_events_still_count(self):
+        # 約18か月前に2個借りて、以後返却していない（表示期間の外）
+        Rental.objects.create(
+            item=self.item,
+            user=self.user,
+            quantity=2,
+            status='borrowed',
+            rental_date=timezone.now() - timedelta(days=550),
+            expected_return_date=date.today() - timedelta(days=500),
+        )
+
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse('admin_dashboard'))
+        self.assertEqual(response.status_code, 200)
+
+        labels = response.context['labels']
+        self.assertEqual(len(labels), 12, '表示は直近12か月に絞られていること')
+
+        # 稼働率: 貸出は表示期間の外だが、残高としては効き続ける
+        util = {ds['label']: ds['data'] for ds in response.context['utilization_datasets']}
+        self.assertEqual(util[self.item.name][0], 50.0, '最も古い表示月に過去の貸出が反映されていない')
+        self.assertEqual(util[self.item.name][-1], 50.0)
+
+        # 延滞件数: 同じく期間外の貸出が延滞として数え続けられる
+        overdue = response.context['overdue_datasets'][0]['data']
+        self.assertEqual(overdue, [1] * 12)
+
+        # 貸出実績（フロー）: 計上は貸出月なので、表示期間内は0
+        flow = response.context['datasets']
+        self.assertEqual([sum(ds['data'][i] for ds in flow) for i in range(12)], [0] * 12)
+
+
 class OverdueChartTestCase(TestCase):
     """月末時点の延滞件数の集計テスト。
 

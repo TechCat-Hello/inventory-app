@@ -66,6 +66,9 @@ CRITICAL_FILL = 'rgba(220, 60, 61, 0.15)'
 MAX_CHART_SERIES = len(CHART_COLORS)
 # 折れ線は棒より系列を追いにくいので上限を低くする
 MAX_LINE_SERIES = 6
+# グラフに出す月数。古い月まで全部出すと軸が初期の山に引っ張られて、
+# 直近の傾向が読めなくなる。過去分は貸出履歴ページで確認できる。
+MONTHS_SHOWN = 12
 
 
 def _current_month() -> str:
@@ -88,8 +91,11 @@ def _month_key(dt) -> str:
     return localtime(dt).strftime('%Y-%m')
 
 
-def _month_range(month_keys) -> list:
-    """最小月から最大月までを、データのない月も含めて連続で並べる。"""
+def _month_range(month_keys, limit: Optional[int] = MONTHS_SHOWN) -> list:
+    """最小月から最大月までを、データのない月も含めて連続で並べる。
+
+    limit を指定すると、新しい側から limit か月分だけに切り詰める。
+    """
     months = sorted(month_keys)
     if not months:
         return []
@@ -103,7 +109,8 @@ def _month_range(month_keys) -> list:
             current = datetime(current.year + 1, 1, 1)
         else:
             current = datetime(current.year, current.month + 1, 1)
-    return labels
+
+    return labels[-limit:] if limit else labels
 
 
 def _bar_dataset(label: str, data: list, color: str) -> Dict[str, Any]:
@@ -145,17 +152,21 @@ def monthly_rental_flow(rentals):
     あとから何をしても動かない。
     """
     per_month: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    item_totals: Dict[str, int] = defaultdict(int)
 
     for rental in rentals:
         if not rental.rental_date:
             continue
-        month = _month_key(rental.rental_date)
-        per_month[month][rental.item.name] += rental.quantity
-        item_totals[rental.item.name] += rental.quantity
+        per_month[_month_key(rental.rental_date)][rental.item.name] += rental.quantity
 
     # 貸出の有無にかかわらず、今月までを軸に出す
     labels = _month_range(set(per_month) | {_current_month()}) if per_month else []
+
+    # 色の割り当ては表示する期間内の実績だけで決める。期間外にしか貸出が
+    # ない品目に色と凡例を使うと、ずっと0の系列が並ぶことになる。
+    item_totals: Dict[str, int] = defaultdict(int)
+    for month in labels:
+        for name, quantity in per_month[month].items():
+            item_totals[name] += quantity
 
     # 貸出実績の多い順に色を割り当て、上限を超えた品目は「その他」にまとめる
     ranked = sorted(item_totals, key=lambda name: (-item_totals[name], name))
