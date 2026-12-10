@@ -6,10 +6,11 @@ from django.test import TestCase, TransactionTestCase, Client
 from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.timezone import localtime
+from django.utils.timezone import localtime, make_aware
 from .models import InventoryItem, Rental, ReturnLog
 from .selectors import available_quantity, outstanding_quantity
-from datetime import date, timedelta
+from .views import monthly_overdue
+from datetime import date, datetime, timedelta
 
 
 class RentalTestCase(TestCase):
@@ -373,6 +374,79 @@ class UtilizationChartTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['labels'], [])
         self.assertEqual(response.context['utilization_datasets'], [])
+
+
+class OverdueChartTestCase(TestCase):
+    """月末時点の延滞件数の集計テスト。
+
+    「期限を過ぎているか」「その時点で返却済みか」の2つを月末ごとに判定して
+    いる。境界を1日ずらしても画面上はもっともらしい数字に見えてしまうので、
+    判定が変わる地点を固定しておく。ラベルを明示的に渡すため、実行日に
+    依存しない。
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='borrower', password='pass12345')
+        self.item = InventoryItem.objects.create(
+            name='三脚',
+            category='AV機器',
+            total_quantity=5,
+            is_available=True,
+            added_by=self.user,
+        )
+        self.rented_at = make_aware(datetime(2026, 10, 1, 9, 0))
+
+    def _rental(self, due):
+        return Rental.objects.create(
+            item=self.item,
+            user=self.user,
+            quantity=1,
+            status='borrowed',
+            rental_date=self.rented_at,
+            expected_return_date=due,
+        )
+
+    def test_due_on_last_day_of_month_is_not_yet_overdue(self):
+        # 期限が10/31なら、10月末の時点ではまだ当日なので延滞ではない
+        self._rental(date(2026, 10, 31))
+
+        datasets = monthly_overdue(['2026-10', '2026-11', '2026-12'])
+        self.assertEqual(datasets[0]['data'], [0, 1, 1])
+
+    def test_returned_rental_stops_being_counted(self):
+        rental = self._rental(date(2026, 10, 15))
+        log = ReturnLog.objects.create(
+            rental=rental, returned_quantity=1, returned_by=self.user
+        )
+        # returned_at は auto_now_add なので、update() で過去の日時に差し替える
+        ReturnLog.objects.filter(pk=log.pk).update(
+            returned_at=make_aware(datetime(2026, 11, 20, 10, 0))
+        )
+
+        datasets = monthly_overdue(['2026-10', '2026-11', '2026-12'])
+        # 10月末は延滞、11/20に返したので11月末以降は0
+        self.assertEqual(datasets[0]['data'], [1, 0, 0])
+
+    def test_partially_returned_rental_still_counts(self):
+        rental = Rental.objects.create(
+            item=self.item, user=self.user, quantity=3, status='borrowed',
+            rental_date=self.rented_at, expected_return_date=date(2026, 10, 15),
+        )
+        log = ReturnLog.objects.create(
+            rental=rental, returned_quantity=1, returned_by=self.user
+        )
+        ReturnLog.objects.filter(pk=log.pk).update(
+            returned_at=make_aware(datetime(2026, 10, 20, 10, 0))
+        )
+
+        datasets = monthly_overdue(['2026-10', '2026-11'])
+        # 3個中1個返しただけなので、まだ延滞1件として残る
+        self.assertEqual(datasets[0]['data'], [1, 1])
+
+    def test_no_overdue_returns_no_dataset(self):
+        self._rental(date(2027, 6, 30))  # 期限がまだ先
+        self.assertEqual(monthly_overdue(['2026-10', '2026-11']), [])
+        self.assertEqual(monthly_overdue([]), [])
 
 
 class ChartDataEscapingTestCase(TestCase):

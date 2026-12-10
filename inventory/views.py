@@ -60,6 +60,9 @@ CHART_COLORS = [
     '#ec4647',  # red
 ]
 OTHER_COLOR = '#8c8c8c'
+# ステータス色。品目を塗り分けるカテゴリ色とは用途が違うので混ぜないこと。
+CRITICAL_COLOR = '#dc3c3d'
+CRITICAL_FILL = 'rgba(220, 60, 61, 0.15)'
 MAX_CHART_SERIES = len(CHART_COLORS)
 # 折れ線は棒より系列を追いにくいので上限を低くする
 MAX_LINE_SERIES = 6
@@ -126,6 +129,12 @@ def _line_dataset(label: str, data: list, color: str) -> Dict[str, Any]:
         'tension': 0.2,
         'fill': False,
     }
+
+
+def _area_dataset(label: str, data: list, color: str, fill: str) -> Dict[str, Any]:
+    dataset = _line_dataset(label, data, color)
+    dataset.update({'backgroundColor': fill, 'fill': True})
+    return dataset
 
 
 def monthly_rental_flow(rentals):
@@ -241,6 +250,50 @@ def monthly_utilization(labels):
     return datasets
 
 
+def monthly_overdue(labels):
+    """各月末時点で延滞していた貸出の件数を数える。
+
+    延滞＝その月末の時点で予定返却日を過ぎており、かつ未返却が残っている貸出。
+    予定返却日が月末当日の貸出はまだ延滞ではないので数えない。
+
+    台数ではなく件数で数える。1件の貸出に何個含まれるかは運用の重さと
+    比例しないため（督促の手間は貸出1件あたりで発生する）。
+    """
+    if not labels:
+        return []
+
+    rentals = list(
+        Rental.objects.values_list('id', 'rental_date', 'expected_return_date', 'quantity')
+    )
+    returns: Dict[int, list] = defaultdict(list)
+    for rental_id, returned_at, quantity in ReturnLog.objects.values_list(
+        'rental_id', 'returned_at', 'returned_quantity'
+    ):
+        if returned_at:
+            returns[rental_id].append((returned_at, quantity))
+
+    counts = []
+    for label in labels:
+        month_end = _month_end(label)
+        month_end_date = month_end.date()
+        overdue = 0
+
+        for rental_id, rental_date, due_date, quantity in rentals:
+            if not rental_date or rental_date > month_end:
+                continue  # その月末時点ではまだ貸し出されていない
+            if not due_date or due_date >= month_end_date:
+                continue  # 期限前、または当日
+            returned = sum(q for at, q in returns.get(rental_id, []) if at <= month_end)
+            if quantity - returned > 0:
+                overdue += 1
+
+        counts.append(overdue)
+
+    if not any(counts):
+        return []
+    return [_area_dataset('延滞件数', counts, CRITICAL_COLOR, CRITICAL_FILL)]
+
+
 @login_required
 @user_passes_test(is_admin)
 def admin_dashboard_view(request: HttpRequest) -> HttpResponse:
@@ -251,6 +304,7 @@ def admin_dashboard_view(request: HttpRequest) -> HttpResponse:
         'labels': labels,
         'datasets': datasets,
         'utilization_datasets': monthly_utilization(labels),
+        'overdue_datasets': monthly_overdue(labels),
     })
 
 @login_required

@@ -42,11 +42,28 @@
     </p>
   </div>
 
+  <!-- ③ 月末時点の延滞件数 -->
+  <div style="margin-top: 2rem; padding: 1rem; border: 1px solid #e7e7e7; border-radius: 8px; background: #ffffff;">
+    <h2 style="font-size: 1.2rem; font-weight: bold; margin-bottom: 0.25rem;">月末時点の延滞件数</h2>
+    <p style="font-size: 0.9rem; color: #666666; margin-bottom: 1rem;">
+      各月末に、予定返却日を過ぎたまま返却されていなかった貸出の件数。運用が回っているかの指標です。
+    </p>
+    {% if overdue_datasets %}
+      <canvas id="overdueChart" height="220"></canvas>
+      <p style="font-size: 0.85rem; color: #666666; margin-top: 0.75rem;">
+        ※台数ではなく件数です。予定返却日が月末当日の貸出は、まだ延滞に含めません。
+      </p>
+    {% else %}
+      <p style="color: #666666; margin: 0;">延滞はこれまで発生していません。</p>
+    {% endif %}
+  </div>
+
 </div>
 
 {{ labels|json_script:"chart-labels" }}
 {{ datasets|json_script:"chart-flow" }}
 {{ utilization_datasets|json_script:"chart-utilization" }}
+{{ overdue_datasets|json_script:"chart-overdue" }}
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
@@ -108,5 +125,31 @@
       },
     },
   });
+
+  // 延滞が一度も発生していない場合、canvas 自体が描画されない
+  const overdueCanvas = document.getElementById('overdueChart');
+  if (overdueCanvas) {
+    const overdueDatasets = JSON.parse(document.getElementById('chart-overdue').textContent);
+    new Chart(overdueCanvas, {
+      type: 'line',
+      data: { labels: chartLabels, datasets: overdueDatasets },
+      options: {
+        responsive: true,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          // 単一系列なので凡例は出さない（見出しが系列名を兼ねる）
+          legend: { display: false },
+          tooltip: { callbacks: { label: (c) => `延滞 ${c.parsed.y} 件` } },
+        },
+        scales: {
+          x: { title: { display: true, text: '年月', color: INK },
+               ticks: { color: INK }, grid: { display: false } },
+          y: { beginAtZero: true,
+               title: { display: true, text: '延滞件数', color: INK },
+               ticks: { color: INK, precision: 0 }, grid: { color: GRID } },
+        },
+      },
+    });
+  }
 </script>
 {% endblock %}
