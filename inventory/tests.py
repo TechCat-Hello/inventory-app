@@ -542,6 +542,40 @@ class ItemListAvailabilityTestCase(TestCase):
         self.assertIn('在庫なし', body)
 
 
+class ItemListOrderingTestCase(TestCase):
+    """備品一覧が備品名の昇順で並ぶことのテスト。
+
+    ORDER BY のないクエリが返す順序は SQL 上保証されない。sqlite では
+    たまたま id 順に見えるため手元では気づけず、本番の PostgreSQL だけで
+    並びが崩れる（行を更新すると物理位置が変わる）。環境差で出る不具合は
+    見つけにくいので、順序をテストで固定する。
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='browser', password='pass12345')
+        # 登録順とは別の並びになるよう、わざと名前順と逆に作る
+        for name in ['Cディスプレイ', 'Aキーボード', 'Bマウス']:
+            InventoryItem.objects.create(
+                name=name, category='PC周辺機器', total_quantity=1,
+                is_available=True, added_by=self.user,
+            )
+
+    def test_items_are_listed_in_name_order(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('item_list'))
+
+        names = [item.name for item in response.context['items']]
+        self.assertEqual(names, ['Aキーボード', 'Bマウス', 'Cディスプレイ'])
+
+    def test_search_results_keep_name_order(self):
+        """絞り込み後も順序が維持されること（filter は order_by を保つ）。"""
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('item_list'), {'stock_filter': 'in_stock'})
+
+        names = [item.name for item in response.context['items']]
+        self.assertEqual(names, ['Aキーボード', 'Bマウス', 'Cディスプレイ'])
+
+
 class ChartDataEscapingTestCase(TestCase):
     """グラフ用データがスクリプトとして解釈されないことのテスト。
 

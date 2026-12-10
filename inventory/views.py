@@ -331,7 +331,9 @@ def admin_dashboard_view(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def user_dashboard_view(request: HttpRequest) -> HttpResponse:
-    items = with_item_availability(InventoryItem.objects.filter(added_by=request.user))
+    items = with_item_availability(
+        InventoryItem.objects.filter(added_by=request.user)
+    ).order_by('name')
     rentals = list(with_rental_outstanding(
         Rental.objects.filter(user=request.user).select_related('item')
     ).order_by('-rental_date'))
@@ -368,7 +370,10 @@ def item_list(request: HttpRequest) -> HttpResponse:
 
     form = ItemSearchForm(request.GET or None)  # GETパラメータでフォームを初期化
     # 空き数は保存されていないので導出して付与する
-    items = with_item_availability(InventoryItem.objects.filter(is_available=True))
+    # ORDER BY を省くと DB の都合で順序が変わる。備品名の昇順で固定する。
+    items = with_item_availability(
+        InventoryItem.objects.filter(is_available=True)
+    ).order_by('name')
 
     if form.is_valid():
         query = form.cleaned_data.get('query')
@@ -560,8 +565,9 @@ def all_rental_history_view(request: HttpRequest) -> HttpResponse:
         except ValueError:
             pass
 
-    users = User.objects.all()
-    items = InventoryItem.objects.all()
+    # 絞り込みの選択肢も並び順を固定する（未指定だと表示のたびに入れ替わりうる）
+    users = User.objects.order_by('username')
+    items = InventoryItem.objects.order_by('name')
 
     return render(request, 'inventory/all_rental_history.html', {
         'rentals': rentals,
