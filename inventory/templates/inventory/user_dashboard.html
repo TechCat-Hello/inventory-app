@@ -22,15 +22,15 @@
         <table class="table table-striped table-hover align-middle">
           <thead class="table-light">
             {% comment %}
-              ステータス列は置かない。返却日と操作列で同じことが分かるうえ、
-              列を増やすとヘッダーが1文字ずつ折り返して行が極端に高くなる。
+              列を増やすと横に溢れて「操作」列が切れるため、意図的に6列に抑えている。
+              ステータスは返却日と操作列から読み取れるので置かない。
+              返却期限までの残日数は、独立した列にせず予定返却日のセルに入れる。
             {% endcomment %}
             <tr class="text-nowrap">
               <th>備品名</th>
               <th>未返却 / 貸出数</th>
               <th>貸出日</th>
               <th>予定返却日</th>
-              <th>残り</th>
               <th>返却日</th>
               <th>操作</th>
             </tr>
@@ -41,20 +41,22 @@
                 <td>{{ rental.item.name }}</td>
                 <td>{{ rental.outstanding_quantity }} / {{ rental.quantity }}</td>
                 <td>{{ rental.rental_date|date:"Y/m/d" }}</td>
-                <td>{{ rental.expected_return_date|default:"―"|date:"Y/m/d" }}</td>
-                <td class="nowrap-btn">
-                  {% if rental.days_until_due is None %}
-                    <span class="text-muted">―</span>
-                  {% elif rental.days_until_due < 0 %}
-                    <span class="badge" style="background-color: #dc3c3d;">
-                      ⚠ 延滞 {{ rental.days_until_due|cut:"-" }}日
-                    </span>
-                  {% elif rental.days_until_due <= 3 %}
-                    <span class="badge" style="background-color: #fbb315; color: #0b0b0b;">
-                      ● 期限間近 あと{{ rental.days_until_due }}日
-                    </span>
-                  {% else %}
-                    <span class="text-muted">あと{{ rental.days_until_due }}日</span>
+                <td class="text-nowrap">
+                  {{ rental.expected_return_date|default:"―"|date:"Y/m/d" }}
+                  {% if rental.days_until_due is not None %}
+                    <div class="mt-1">
+                      {% if rental.days_until_due < 0 %}
+                        <span class="badge" style="background-color: #dc3c3d;">
+                          ⚠ 延滞 {{ rental.days_until_due|cut:"-" }}日
+                        </span>
+                      {% elif rental.days_until_due <= 3 %}
+                        <span class="badge" style="background-color: #fbb315; color: #0b0b0b;">
+                          ● 期限間近 あと{{ rental.days_until_due }}日
+                        </span>
+                      {% else %}
+                        <small class="text-muted">あと{{ rental.days_until_due }}日</small>
+                      {% endif %}
+                    </div>
                   {% endif %}
                 </td>
                 <td>{{ rental.return_date|default:"―"|date:"Y/m/d" }}</td>
@@ -70,7 +72,7 @@
                 </td>
               </tr>
             {% empty %}
-              <tr><td colspan="7" class="text-center">貸出中の備品はありません。</td></tr>
+              <tr><td colspan="6" class="text-center">貸出中の備品はありません。</td></tr>
             {% endfor %}
           </tbody>
         </table>
