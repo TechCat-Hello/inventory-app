@@ -509,6 +509,39 @@ class OverdueChartTestCase(TestCase):
         self.assertEqual(monthly_overdue([]), [])
 
 
+class ItemListAvailabilityTestCase(TestCase):
+    """備品一覧で、貸し出せないものに貸出導線を出さないことのテスト。
+
+    この条件はテンプレート側の比較なので、属性名を間違えても Django は
+    例外を出さず空文字に解決し、条件が常に False（または常に True）に
+    なったまま静かに壊れる。実際に `item.user` と書かれていて削除ボタンが
+    一度も表示されていなかった箇所があったため、ここは固定しておく。
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='shopper', password='pass12345')
+        self.in_stock = InventoryItem.objects.create(
+            name='在庫ありの備品', category='AV機器', total_quantity=2,
+            is_available=True, added_by=self.user,
+        )
+        self.out_of_stock = InventoryItem.objects.create(
+            name='貸出中の備品', category='AV機器', total_quantity=1,
+            is_available=True, added_by=self.user,
+        )
+        Rental.objects.create(
+            item=self.out_of_stock, user=self.user, quantity=1, status='borrowed',
+            expected_return_date=date.today() + timedelta(days=7),
+        )
+
+    def test_borrow_link_only_for_items_in_stock(self):
+        self.client.force_login(self.user)
+        body = self.client.get(reverse('item_list')).content.decode()
+
+        self.assertIn(reverse('rental_create', args=[self.in_stock.id]), body)
+        self.assertNotIn(reverse('rental_create', args=[self.out_of_stock.id]), body)
+        self.assertIn('在庫なし', body)
+
+
 class ChartDataEscapingTestCase(TestCase):
     """グラフ用データがスクリプトとして解釈されないことのテスト。
 

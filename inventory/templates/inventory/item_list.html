@@ -34,10 +34,16 @@
               </td>
               <td class="text-center">{{ item.available_quantity }} 個 <span class="text-muted">/ 保有 {{ item.total_quantity }}</span></td>
               <td class="text-center">
-                {% if item.user == request.user %}
-                  <a href="{% url 'item_delete' item.pk %}" class="btn btn-outline-danger btn-sm me-2">削除</a>
+                {% comment %}
+                  借りられないものにはリンクを出さない。disabled クラスを付けた
+                  <a> はキーボード操作で辿れてしまうので、要素ごと出し分ける。
+                  備品の編集・削除はユーザーダッシュボードから行う。
+                {% endcomment %}
+                {% if item.available_quantity > 0 %}
+                  <a href="{% url 'rental_create' item.id %}" class="btn btn-outline-success btn-sm">貸出</a>
+                {% else %}
+                  <span class="text-muted">在庫なし</span>
                 {% endif %}
-                <a href="{% url 'rental_create' item.id %}" class="btn btn-outline-success btn-sm">貸出</a>
               </td>
             </tr>
           {% endfor %}
