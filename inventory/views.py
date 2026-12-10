@@ -26,10 +26,12 @@ from django.utils.timezone import localtime, make_aware
 import calendar
 from collections import defaultdict
 from django.views import View
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from django.conf import settings
-import os
+from openpyxl.styles import Font
+from pathlib import Path
 import logging
+import unicodedata
 
 # WeasyPrintのログ出力を有効化（Renderのログタブで確認可能）。
 # リクエストのたびにハンドラが増え続けないよう、モジュール読み込み時に一度だけ設定する。
@@ -592,244 +594,204 @@ def all_rental_history_view(request: HttpRequest) -> HttpResponse:
         'end_date': end_date or '',
     })
 
-@login_required
-def export_rentals_csv(request: HttpRequest) -> HttpResponse:
-    # PDF版と同じ並び。順序を指定しないと出力のたびに行順が変わる。
-    rentals = (
-        Rental.objects.filter(user=request.user)
-        .select_related('item')
-        .order_by('-rental_date')
-    )
+# ---- 貸出履歴の出力（CSV / Excel / PDF で共通） ----
 
+EXPORT_COLUMNS = ['備品名', '数量', '未返却', '貸出日', '返却予定日', '返却日', 'ステータス']
+
+
+def _export_rows(rentals, include_user: bool = False):
+    """3つの出力形式で共通の表データを作る。
+
+    日付は文字列ではなく date のまま返し、整形は各形式に任せる。
+    Excel に文字列として書き込むと、日付での並べ替えや絞り込みが
+    できなくなるため。
+
+    「未返却」列を出すのは、3個借りて1個返した状態が貸出数だけでは
+    表現できないため。画面には出している情報が出力にだけ無かった。
+    """
+    headers = (['ユーザー名'] if include_user else []) + EXPORT_COLUMNS
+    status_labels = dict(Rental.STATUS_CHOICES)
+
+    rows = []
+    for rental in with_rental_outstanding(rentals):
+        row = [rental.user.username] if include_user else []
+        row += [
+            rental.item.name,
+            rental.quantity,
+            rental.outstanding_quantity,
+            localtime(rental.rental_date).date() if rental.rental_date else None,
+            rental.expected_return_date,
+            rental.return_date,
+            status_labels.get(rental.status, rental.status),
+        ]
+        rows.append(row)
+    return headers, rows
+
+
+def _text_rows(rows, blank: str):
+    """CSV と PDF 向けに、各セルを文字列へ直す。
+
+    未返却の行は返却日が None になる。CSV では空欄のままにする
+    （「未返却」と書き込むと日付の列でなくなり、表計算ソフト側で
+    日付として扱えなくなる）。貸出中かどうかはステータス列と未返却列が
+    示すので情報は落ちない。PDF は読むための印刷物なので記号で埋める。
+    """
+    return [
+        [
+            value.strftime('%Y/%m/%d') if isinstance(value, date)
+            else (blank if value is None else value)
+            for value in row
+        ]
+        for row in rows
+    ]
+
+
+def _csv_response(headers, rows, filename: str) -> HttpResponse:
     response = HttpResponse(content_type='text/csv; charset=utf-8')
-    response['Content-Disposition'] = 'attachment; filename="rental_history.csv"'
-
-    response.write('\ufeff')  # Excel用のBOM
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    response.write('﻿')  # Excelでの文字化けを防ぐ
 
     writer = csv.writer(response)
-    writer.writerow(['アイテム名', '数量', '貸出日', '返却予定日', '返却日', 'ステータス'])
-
-    for rental in rentals:
-        writer.writerow([
-            rental.item.name,
-            rental.quantity,
-            rental.rental_date.strftime('%Y-%m-%d') if rental.rental_date else '',
-            rental.expected_return_date.strftime('%Y-%m-%d') if rental.expected_return_date else '',
-            rental.return_date.strftime('%Y-%m-%d') if rental.return_date else '未返却',
-            dict(Rental.STATUS_CHOICES).get(rental.status, rental.status),
-        ])
-
+    writer.writerow(headers)
+    for row in _text_rows(rows, blank=''):
+        writer.writerow(row)
     return response
 
-@login_required
-def export_rentals_excel(request: HttpRequest) -> HttpResponse:
-    rentals = (
-        Rental.objects.filter(user=request.user)
-        .select_related('item')
-        .order_by('-rental_date')
-    )
 
+def _display_width(value) -> int:
+    """全角を2文字分として数えた表示幅。Excelの列幅を決めるのに使う。"""
+    if value is None:
+        return 0
+    text = value.strftime('%Y/%m/%d') if isinstance(value, date) else str(value)
+    return sum(2 if unicodedata.east_asian_width(ch) in 'WF' else 1 for ch in text)
+
+
+def _excel_response(headers, rows, filename: str, sheet_title: str) -> HttpResponse:
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Rental History"
+    ws.title = sheet_title
 
-    headers = ['アイテム名', '数量', '貸出日', '返却予定日', '返却日', 'ステータス']
     ws.append(headers)
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+    for row in rows:
+        ws.append(row)  # date はそのまま渡し、日付セルとして書き込ませる
 
-    for rental in rentals:
-        ws.append([
-            rental.item.name,
-            rental.quantity,
-            rental.rental_date.strftime("%Y/%m/%d") if rental.rental_date else '',
-            rental.expected_return_date.strftime("%Y/%m/%d") if rental.expected_return_date else '',
-            rental.return_date.strftime("%Y/%m/%d") if rental.return_date else '未返却',
-            dict(Rental.STATUS_CHOICES).get(rental.status, rental.status),
-        ])
+    for column_cells in ws.iter_cols(min_row=2):
+        for cell in column_cells:
+            if isinstance(cell.value, date):
+                cell.number_format = 'yyyy/mm/dd'
 
-    for i in range(1, len(headers)+1):
-        ws.column_dimensions[get_column_letter(i)].width = 20
+    ws.freeze_panes = 'A2'  # 行数が多いので見出し行を固定する
 
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = 'attachment; filename="rental_history.xlsx"'
+    # 一律20文字だと日本語の備品名が切れるので、中身に合わせて決める
+    for index, header in enumerate(headers, start=1):
+        widths = [_display_width(header)]
+        widths += [_display_width(row[index - 1]) for row in rows]
+        ws.column_dimensions[get_column_letter(index)].width = min(max(widths) + 4, 40)
+
+    response = HttpResponse(
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
     wb.save(response)
     return response
 
-@login_required
-def export_rentals_pdf(request: HttpRequest) -> HttpResponse:
-    rentals = (
-        Rental.objects.filter(user=request.user)
+
+def _pdf_stylesheet() -> CSS:
+    """PDF用の日本語フォントを埋め込んだスタイルシート。
+
+    テンプレートに本番の絶対パスを直書きせず、STATIC_ROOT から組み立てる。
+    as_uri() を使うのは、Windows では 'file://' と文字列連結しても
+    区切りが \\ のまま残り、正しいURIにならないため。
+    """
+    font_path = Path(settings.STATIC_ROOT) / 'fonts' / 'NotoSansCJKjp-Regular.otf'
+    return CSS(string=f"""
+        @font-face {{
+            font-family: 'Noto Sans CJK JP';
+            src: url('{font_path.as_uri()}') format('opentype');
+        }}
+        body {{ font-family: 'Noto Sans CJK JP', sans-serif; font-size: 11px; }}
+        h1 {{ text-align: center; font-size: 16px; margin-bottom: 20px; }}
+        table {{ width: 100%; border-collapse: collapse; }}
+        th, td {{ border: 1px solid #000; padding: 5px; text-align: left; }}
+        th {{ background-color: #f2f2f2; }}
+        tr {{ break-inside: avoid; page-break-inside: avoid; }}
+    """)
+
+
+def _pdf_response(request, title: str, headers, rows, filename: str) -> HttpResponse:
+    base_url = request.build_absolute_uri('/')
+    html_string = render_to_string(
+        'inventory/rental_export_pdf.html',
+        {'title': title, 'headers': headers, 'rows': _text_rows(rows, blank='―')},
+    )
+    pdf = HTML(string=html_string, base_url=base_url).write_pdf(
+        stylesheets=[_pdf_stylesheet()]
+    )
+    response = HttpResponse(pdf, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+def _own_rentals(user):
+    # 3形式で同じ並び。順序を指定しないと出力のたびに行順が変わる。
+    return (
+        Rental.objects.filter(user=user)
         .select_related('item')
         .order_by('-rental_date')
     )
 
-    base_url = request.build_absolute_uri('/')
-    context = {
-        'rentals': rentals,
-        'user': request.user,
-        'base_url': base_url,
-    }
 
-    # HTML をテンプレートから生成
-    html_string = render_to_string('inventory/rental_history_pdf.html', context)
-
-    # フォントファイルのパス
-    font_path = os.path.join(settings.STATIC_ROOT, 'fonts', 'NotoSansCJKjp-Regular.otf')
-
-    # カスタムCSS（フォント埋め込み）
-    css = CSS(string=f"""
-        @font-face {{
-            font-family: 'Noto Sans CJK JP';
-            src: url('file://{font_path}') format('opentype');
-        }}
-        body {{
-            font-family: 'Noto Sans CJK JP', sans-serif;
-            font-size: 12px;
-        }}
-        h1 {{
-            text-align: center;
-            margin-bottom: 20px;
-        }}
-        table {{
-            width: 100%;
-            border-collapse: collapse;
-        }}
-        th, td {{
-            border: 1px solid #000;
-            padding: 8px;
-            text-align: left;
-        }}
-        th {{
-            background-color: #f2f2f2;
-        }}
-    """)
-
-    # PDF を生成
-    html = HTML(string=html_string, base_url=base_url)
-    pdf = html.write_pdf(stylesheets=[css])
-
-    # PDF をレスポンスとして返す
-    response = HttpResponse(pdf, content_type='application/pdf')
-    response['Content-Disposition'] = 'attachment; filename="rental_history.pdf"'
-    return response
-
-@staff_member_required
-def export_all_rentals_csv(request):
-    # PDF版と同じ「利用者ごと・新しい順」。3つの出力形式で中身を揃える。
-    rentals = Rental.objects.select_related('user', 'item').order_by(
+def _all_rentals():
+    return Rental.objects.select_related('user', 'item').order_by(
         'user__username', '-rental_date'
     )
 
-    response = HttpResponse(content_type='text/csv; charset=utf-8')
-    response['Content-Disposition'] = 'attachment; filename="all_rental_history.csv"'
-    response.write('\ufeff')  
 
-    writer = csv.writer(response)
-    writer.writerow(['ユーザー名', 'アイテム名', '数量', '貸出日', '返却予定日', '返却日', 'ステータス'])
+@login_required
+def export_rentals_csv(request: HttpRequest) -> HttpResponse:
+    headers, rows = _export_rows(_own_rentals(request.user))
+    return _csv_response(headers, rows, 'rental_history.csv')
 
-    for rental in rentals:
-        writer.writerow([
-            rental.user.username,
-            rental.item.name,
-            rental.quantity,
-            rental.rental_date.strftime("%Y/%m/%d") if rental.rental_date else '',
-            rental.expected_return_date.strftime("%Y/%m/%d") if rental.expected_return_date else '',
-            rental.return_date.strftime("%Y/%m/%d") if rental.return_date else '未返却',
-            dict(Rental.STATUS_CHOICES).get(rental.status, rental.status),
-        ])
 
-    return response
+@login_required
+def export_rentals_excel(request: HttpRequest) -> HttpResponse:
+    headers, rows = _export_rows(_own_rentals(request.user))
+    return _excel_response(headers, rows, 'rental_history.xlsx', 'Rental History')
+
+
+@login_required
+def export_rentals_pdf(request: HttpRequest) -> HttpResponse:
+    headers, rows = _export_rows(_own_rentals(request.user))
+    return _pdf_response(
+        request,
+        f'{request.user.username}さんの貸出履歴',
+        headers, rows, 'rental_history.pdf',
+    )
+
+
+@staff_member_required
+def export_all_rentals_csv(request):
+    headers, rows = _export_rows(_all_rentals(), include_user=True)
+    return _csv_response(headers, rows, 'all_rental_history.csv')
 
 
 @staff_member_required
 def export_all_rentals_excel(request):
-    rentals = Rental.objects.select_related('user', 'item').order_by(
-        'user__username', '-rental_date'
+    headers, rows = _export_rows(_all_rentals(), include_user=True)
+    return _excel_response(
+        headers, rows, 'all_rental_history.xlsx', 'All Rental History'
     )
-
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "All Rental History"
-
-    headers = ['ユーザー名', 'アイテム名', '数量', '貸出日', '返却予定日', '返却日', 'ステータス']
-    ws.append(headers)
-
-    for rental in rentals:
-        ws.append([
-            rental.user.username,
-            rental.item.name,
-            rental.quantity,
-            rental.rental_date.strftime("%Y/%m/%d") if rental.rental_date else '',
-            rental.expected_return_date.strftime("%Y/%m/%d") if rental.expected_return_date else '',
-            rental.return_date.strftime("%Y/%m/%d") if rental.return_date else '未返却',
-            dict(Rental.STATUS_CHOICES).get(rental.status, rental.status),
-        ])
-
-    for i in range(1, len(headers) + 1):
-        ws.column_dimensions[get_column_letter(i)].width = 20
-
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = 'attachment; filename="all_rental_history.xlsx"'
-    wb.save(response)
-    return response
 
 
 @staff_member_required
 def export_all_rentals_pdf(request: HttpRequest) -> HttpResponse:
-    rentals = Rental.objects.select_related('user', 'item').order_by(
-        'user__username', '-rental_date'
+    headers, rows = _export_rows(_all_rentals(), include_user=True)
+    return _pdf_response(
+        request, '全ユーザーの貸出履歴', headers, rows, 'all_rental_history.pdf',
     )
 
-    # ベースURLの取得
-    base_url = request.build_absolute_uri('/')
-    
-    context = {
-        'rentals': rentals,
-        'current_user': request.user,
-    }
-
-    # HTMLをテンプレートから生成
-    html_string = render_to_string('inventory/all_rentals_pdf.html', context)
-
-    # フォントファイルの絶対パスを取得
-    font_path = os.path.join(settings.STATIC_ROOT, 'fonts', 'NotoSansCJKjp-Regular.otf')
-    
-    # カスタムCSS（日本語フォントの埋め込み）
-    css = CSS(string=f"""
-        @font-face {{
-            font-family: 'Noto Sans CJK JP';
-            src: url('file://{font_path}') format('opentype');
-        }}
-        body {{
-            font-family: 'Noto Sans CJK JP', sans-serif;
-            font-size: 12px;
-        }}
-        h2 {{
-            text-align: center;
-            margin-bottom: 30px;
-        }}
-        table {{
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
-        }}
-        th, td {{
-            border: 1px solid #000;
-            padding: 8px;
-            text-align: center;
-        }}
-        th {{
-            background-color: #f2f2f2;
-        }}
-    """)
-
-    # PDFを生成
-    html = HTML(string=html_string, base_url=base_url)
-    pdf = html.write_pdf(stylesheets=[css])
-
-    # PDFをレスポンスとして返す
-    response = HttpResponse(pdf, content_type='application/pdf')
-    response['Content-Disposition'] = 'attachment; filename="all_rental_history.pdf"'
-    return response
 
 def home(request: HttpRequest) -> HttpResponseRedirect:
     if request.user.is_authenticated:

@@ -1,0 +1,33 @@
+{% comment %}
+  貸出履歴のPDF出力。一般ユーザー用と管理者用で共通に使う。
+  列の定義は views.py の _export_rows が持ち、CSV・Excel と同じものが渡る。
+  フォントとレイアウトは _pdf_stylesheet() が与えるので、ここには書かない。
+{% endcomment %}<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ title }}</title>
+</head>
+<body>
+  <h1>{{ title }}</h1>
+  <table>
+    <thead>
+      <tr>
+        {% for header in headers %}<th>{{ header }}</th>{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+        <tr>
+          {# 整形は views.py の _text_rows が済ませている #}
+          {% for value in row %}<td style="white-space: nowrap;">{{ value }}</td>{% endfor %}
+        </tr>
+      {% empty %}
+        <tr>
+          <td colspan="{{ headers|length }}" style="text-align: center;">貸出履歴はありません</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>
