@@ -217,20 +217,32 @@ class InventoryItemLockingTestCase(TransactionTestCase):
         release_holder = threading.Event()
         second_read = {}
 
+        # Django のDB接続はスレッドローカルなので、下の2スレッドはそれぞれ
+        # 独自の接続を開く。スレッドが終了してもその接続は誰も閉じないため、
+        # 明示的に閉じないとテスト終了時の DROP DATABASE が
+        # 「database ... is being accessed by other users」で失敗する。
+        # sqliteでは本テスト自体がスキップされるのでローカルでは気づけず、
+        # PostgreSQLのCIでのみ顕在化した。
         def holder():
-            with transaction.atomic():
-                item = InventoryItem.objects.select_for_update().get(pk=self.item.pk)
-                holder_has_lock.set()
-                release_holder.wait(timeout=5)
-                item.total_quantity = 0
-                item.save()
-            # ここでコミットされ、行ロックが解放される
+            try:
+                with transaction.atomic():
+                    item = InventoryItem.objects.select_for_update().get(pk=self.item.pk)
+                    holder_has_lock.set()
+                    release_holder.wait(timeout=5)
+                    item.total_quantity = 0
+                    item.save()
+                # ここでコミットされ、行ロックが解放される
+            finally:
+                connection.close()
 
         def waiter():
-            holder_has_lock.wait(timeout=5)
-            with transaction.atomic():
-                item = InventoryItem.objects.select_for_update().get(pk=self.item.pk)
-                second_read['quantity'] = item.total_quantity
+            try:
+                holder_has_lock.wait(timeout=5)
+                with transaction.atomic():
+                    item = InventoryItem.objects.select_for_update().get(pk=self.item.pk)
+                    second_read['quantity'] = item.total_quantity
+            finally:
+                connection.close()
 
         t1 = threading.Thread(target=holder)
         t2 = threading.Thread(target=waiter)
