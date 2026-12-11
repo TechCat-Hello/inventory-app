@@ -1,5 +1,5 @@
 # ベースイメージの指定（Python公式イメージ）
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 # 必要なシステムパッケージと日本語フォントをインストールし、フォントキャッシュを更新
 RUN apt-get update && apt-get install -y \

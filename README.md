@@ -1,5 +1,10 @@
 # 📦 Inventory Manager（備品管理アプリ）
 
+[![CI](https://github.com/TechCat-Hello/inventory-app/actions/workflows/ci.yml/badge.svg)](https://github.com/TechCat-Hello/inventory-app/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Django](https://img.shields.io/badge/Django-5.2_LTS-092E20?logo=django&logoColor=white)](https://www.djangoproject.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
 個人開発で制作したDjango製の備品管理アプリです。
 ログイン機能、ユーザー管理や備品の貸出・返却機能、貸出状況の可視化を備えています。
 
@@ -218,7 +223,19 @@ python manage.py test
 セキュリティ（権限・XSS）、排他制御、集計の境界条件、環境差で表面化する不具合を中心に23件あります。
 網羅よりも「なぜそれを固定する必要があるのか」を説明できるものに絞っています。
 
-なお、行ロックのテスト1件は `SELECT ... FOR UPDATE` をサポートするDBでのみ実行されます（SQLiteでは自動的にスキップされます）。
+### CI
+
+`main` への push と Pull Request で [GitHub Actions](.github/workflows/ci.yml) が以下を実行します。
+
+| ステップ | 内容 |
+|---|---|
+| `makemigrations --check` | マイグレーションの作り忘れを検出 |
+| `check --deploy` | 本番設定のセキュリティチェック |
+| `test` | テスト23件 |
+
+テストは**本番と同じ PostgreSQL** で実行しています。
+行ロック（`SELECT ... FOR UPDATE`）のテストは SQLite では意味を持たないため自動的にスキップされますが、
+CI では実際に実行されます。
 
 ---
 
@@ -378,9 +395,13 @@ cd inventory-app
 python -m venv venv
 source venv/bin/activate  # Windowsの場合: venv\Scripts\activate
 pip install -r requirements.txt
+cp .env.example .env       # SECRET_KEY のみ設定すれば動きます
 python manage.py migrate
 python manage.py runserver
 ```
+
+`DATABASE_URL` を設定しない場合は SQLite（`db.sqlite3`）にフォールバックするため、
+PostgreSQL を用意しなくても動作確認できます。
 
 ## 🐳 Docker を使用したセットアップ
 
