@@ -473,6 +473,10 @@ pip install -r requirements.txt
 This project is licensed under the MIT License.
 See the [MIT License](./LICENSE) file for details.
 
+ただし `static/fonts/` に同梱しているフォントは対象外です。
+Noto Sans CJK JP は **SIL Open Font License 1.1** で配布されています。
+詳細は [static/fonts/README.md](./static/fonts/README.md) を参照してください。
+
 ## 📮 Author
 TechCat
 GitHub: https://github.com/TechCat-Hello
