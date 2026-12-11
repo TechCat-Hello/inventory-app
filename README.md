@@ -238,7 +238,7 @@ erDiagram
     User ||--o| Profile : "has"
     User ||--o{ InventoryItem : "added_by（登録）"
     User ||--o{ Rental : "user（借用）"
-    User ||--o{ ReturnLog : "returned_by（返却処理）"
+    User |o--o{ ReturnLog : "returned_by（返却処理・NULL可）"
     InventoryItem ||--o{ Rental : "item"
     Rental ||--o{ ReturnLog : "rental"
 
