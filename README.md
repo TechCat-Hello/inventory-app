@@ -454,6 +454,23 @@ python manage.py seed_demo_data --undo
 | `--dry-run` | 作成せず件数だけ表示する |
 | `--undo` | 作成した貸出を削除する |
 
+### 古い未返却分の整理
+
+未返却のまま残っている古い貸出は、どの月末の時点でも「貸出中」かつ「延滞」として
+数えられます。そのため稼働率と延滞件数のグラフが、12か月すべて同じ値の直線になります。
+
+以下のコマンドで、表示期間より前に貸し出された未返却分に返却記録を追加できます。
+返却日は貸出日から30〜200日後の範囲に散らすため、グラフに増減が出ます。
+
+```bash
+python manage.py close_stale_rentals --dry-run   # 対象の一覧を確認する
+python manage.py close_stale_rentals             # 実行する
+python manage.py close_stale_rentals --undo      # 元に戻す
+```
+
+対象の範囲は `--before YYYY-MM-DD` で変更できます。既定はグラフの表示期間の開始日です。
+貸出数や貸出日は変更せず、`status` と `return_date` だけを書き換えます。
+
 ## 📦 依存管理（requirements の管理）
 
 このプロジェクトは依存関係を以下のように管理しています：
