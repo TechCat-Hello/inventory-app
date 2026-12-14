@@ -423,6 +423,37 @@ docker compose exec web python manage.py createsuperuser
 アプリ本体: http://localhost:8000
 管理画面: http://localhost:8000/admin/
 
+## 🌱 デモ用データの作成
+
+グラフは直近12か月を表示するため、データがないと空のまま表示されます。
+以下のコマンドで、実行した日を基準に過去12か月分の貸出・返却データを作成できます。
+
+```bash
+# 作成される件数を確認する（書き込みはしない）
+python manage.py seed_demo_data --dry-run
+
+# 実際に作成する
+python manage.py seed_demo_data
+```
+
+3つのグラフすべてに値が出るよう、返却済み・未返却・期限超過の貸出を配分して作成します。
+同じ品目で貸出期間が重ならないように調整するため、稼働率が100%を超えることはありません。
+
+既存のデータは変更しません。作成した貸出のIDは `.seed_demo_data.json` に記録され、
+次のコマンドで元に戻せます。
+
+```bash
+python manage.py seed_demo_data --undo
+```
+
+| オプション | 内容 |
+|---|---|
+| `--months N` | さかのぼる月数（既定: 12） |
+| `--per-month N` | 1か月あたりの貸出件数の目安（既定: 6） |
+| `--seed N` | 乱数シード。同じ値を指定すると同じデータになる |
+| `--dry-run` | 作成せず件数だけ表示する |
+| `--undo` | 作成した貸出を削除する |
+
 ## 📦 依存管理（requirements の管理）
 
 このプロジェクトは依存関係を以下のように管理しています：
